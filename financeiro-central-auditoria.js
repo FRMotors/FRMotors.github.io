@@ -71,12 +71,12 @@ function fromRow(source,r){
  switch(source.key){
  case 'site':{
   const kind=r.entidade==='movimento'?'movimentos':'boletos';
-  const title=r.acao==='classificar_saida'?'Despesa classificada':
+  const title=r.acao==='cadastrar_renegociacao'?'Renegociação de boletos cadastrada':r.acao==='classificar_saida'?'Despesa classificada':
    r.acao==='cancelar'?'Movimentação cancelada':'Registro financeiro alterado';
-  const detail=diff(a,b,[['categoria','Categoria'],['situacao','Situação'],['descricao','Descrição']])||
+  const detail=diff(a,b,[['categoria','Categoria'],['situacao','Situação'],['descricao','Descrição'],['valor_total','Valor total'],['encargos_renegociacao','Encargos da renegociação']])||
    ('Operação: '+label(r.acao));
   return makeEvent(id,r.criado_em,kind,title,val(b,'descricao')||val(a,'descricao')||r.entidade,
-   detail,val(b,'valor')??val(a,'valor'),r.usuario_id,source.key);
+   detail,val(b,'valor')??val(b,'valor_total')??val(a,'valor'),r.usuario_id,source.key);
  }
  case 'receivables':{
   const title=r.entidade==='cliente'?'Cadastro de cliente '+(r.acao==='criar'?'criado':'alterado'):

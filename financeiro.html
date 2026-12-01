@@ -652,6 +652,17 @@
 .fin-batch-preview small{grid-column:1;color:var(--muted);font-size:11px}
 .fin-batch-preview b{grid-column:2;grid-row:1/3;align-self:center;white-space:nowrap}
 @media(max-width:620px){.fin-batch-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.fin-batch-actions strong{grid-column:1/-1}.fin-batch-actions button{white-space:normal;min-height:44px}}
+</style><style>
+.purchase-equal-installments{display:flex;align-items:end;gap:8px;flex-wrap:wrap;margin:10px 0}
+.purchase-equal-installments label{flex:1 1 170px}
+.purchase-renegotiation{border:1px solid #d7b777;border-radius:9px;background:#fffaf1;padding:12px;margin:10px 0;color:#513b15}
+.purchase-renegotiation[hidden]{display:none!important}
+.purchase-renegotiation-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:9px 0}
+.purchase-renegotiation-grid>div{display:grid;gap:4px;overflow-wrap:anywhere}
+.purchase-renegotiation-grid small{font-size:11px}
+.purchase-renegotiation .purchase-renegotiation-ack{display:flex;align-items:flex-start;gap:8px;font-size:12px;font-weight:650;line-height:1.4}
+.purchase-renegotiation-ack input{flex:0 0 auto;width:18px;height:18px;accent-color:#167984}
+@media(max-width:560px){.purchase-renegotiation-grid{grid-template-columns:1fr}.purchase-equal-installments button{width:100%}}
 </style></head>
 <body>
 <div class="sidebar-overlay" id="sidebar-overlay" hidden></div>
@@ -3517,11 +3528,17 @@
             <button type="button" class="btn" data-open="supplier"><span class="icon icon-sm" data-icon="plus"></span> Novo fornecedor</button>
             <label>Data da compra<input name="data_compra" type="date" required></label>
             <label style="grid-column:1/-1">Descrição<input name="descricao" maxlength="250" placeholder="Ex.: Compra de peças e acessórios"></label>
-            <label>Valor total (R$)<input name="valor_total" type="number" min="0.01" step="0.01" required placeholder="0,00"></label>
+            <label>Valor original da compra / dívida (R$)<input name="valor_total" type="number" min="0.01" step="0.01" required placeholder="0,00"></label>
             <label>Forma de pagamento<select name="forma_pagamento" required><option value="boleto">Boleto</option><option value="cartao_credito">Cartão de crédito</option></select></label>
             <label>Número de parcelas (1 a 24)<input name="quantidade" id="installment-count" type="number" min="1" max="24" step="1" value="1" inputmode="numeric" required></label>
             <label>Primeiro vencimento<input name="vencimento" id="purchase-due" type="date" required></label>
-            <div style="grid-column:1/-1"><p class="form-note">Revise cada parcela. Compras no cartão não geram saída bancária; o pagamento da fatura é controlado separadamente.</p><div id="installments" class="installments"></div><p class="info-note" id="installment-check" role="status"></p>
+            <div style="grid-column:1/-1"><p class="form-note">Revise cada parcela. Compras no cartão não geram saída bancária; o pagamento da fatura é controlado separadamente.</p><div class="purchase-equal-installments"><label>Valor de cada parcela (opcional)<input type="number" id="purchase-equal-value" min="0.01" step="0.01" placeholder="0,00"></label><button type="button" class="btn" id="purchase-equal-apply">Aplicar valor a todas as parcelas</button></div><div id="installments" class="installments"></div><p class="info-note" id="installment-check" role="status"></p>
+              <section id="purchase-renegotiation" class="purchase-renegotiation" hidden aria-labelledby="purchase-renegotiation-title">
+                <strong id="purchase-renegotiation-title">Renegociação de boletos com encargos</strong>
+                <div class="purchase-renegotiation-grid"><div><small>Valor original</small><b id="purchase-original">—</b></div><div><small>Juros / encargos adicionais</small><b id="purchase-extra">—</b></div><div><small>Total a pagar</small><b id="purchase-negotiated">—</b></div></div>
+                <label class="purchase-renegotiation-ack"><input type="checkbox" id="purchase-renegotiation-ack"> Estou ciente de que a soma dos boletos é superior ao valor original e confirmo o cadastro pelo total renegociado.</label>
+                <p class="form-note">Se a renegociação substitui boletos já cadastrados, confira os compromissos antigos para não contar a dívida duas vezes. O sistema não cancela boletos existentes automaticamente.</p>
+              </section>
               <div class="form-actions"><button type="button" class="btn" data-close-modal="purchase">Cancelar</button><button id="save-purchase" class="btn btn-primary" type="submit">Salvar compra e parcelas</button></div><div id="purchase-status" class="status" role="status"></div>
             </div>
           </form>
@@ -3844,11 +3861,26 @@ function addDaysLocal(iso,days){
  utc.setUTCDate(utc.getUTCDate()+days);
  return utc.toISOString().slice(0,10);
 }
+let purchaseConfirmedSignature=null;
+function purchaseTotals(original,values,n,method){
+ const sum=values.reduce((a,b)=>a+b,0);
+ const valid=Number.isSafeInteger(original)&&original>0&&Number.isInteger(n)&&n>=1&&n<=24&&values.length===n&&values.every(x=>Number.isSafeInteger(x)&&x>0)&&Number.isSafeInteger(sum);
+ return {valid,sum,extra:sum-original,renegotiation:valid&&method==='boleto'&&sum>original};
+}
+function clearPurchaseConfirmation(){
+ purchaseConfirmedSignature=null;const ack=$('purchase-renegotiation-ack');if(ack)ack.checked=false;
+}
+function purchaseSignature(){
+ const f=$('purchase-form');
+ return JSON.stringify([f.elements.fornecedor_id.value,f.elements.data_compra.value,f.elements.descricao.value,f.elements.forma_pagamento.value,f.elements.valor_total.value,f.elements.quantidade.value,...[...$('installments').querySelectorAll('.installment-row')].map(el=>[el.querySelector('.inst-date').value,el.querySelector('.inst-value').value])]);
+}
 function updateInstallments(){
+ clearPurchaseConfirmation();
  const f=$('purchase-form'), n=Number(f.elements.quantidade.value), first=f.elements.vencimento.value;
  const raw=Number(f.elements.valor_total.value), cents=Math.round(raw*100);
  if(!Number.isSafeInteger(cents)||cents<=0||!first||!Number.isInteger(n)||n<1||n>24){
   $('installments').innerHTML='';
+  $('purchase-renegotiation').hidden=true;
   $('installment-check').textContent='Informe valor e primeiro vencimento para visualizar as parcelas.';
   return;
  }
@@ -3864,11 +3896,19 @@ function updateInstallments(){
  checkInstallments();
 }
 function checkInstallments(){
- const vals=[...document.querySelectorAll('.inst-value')].map(el=>Math.round(Number(el.value)*100));
- const total=Math.round(Number($('purchase-form').elements.valor_total.value)*100);
- const sum=vals.reduce((a,b)=>a+b,0);
- const ok=vals.length>0&&vals.every(x=>Number.isSafeInteger(x)&&x>0)&&sum===total;
- $('installment-check').textContent=ok?'Parcelas conferidas: soma igual a '+fmt.format(total/100):'A soma das parcelas é '+fmt.format(sum/100)+' e deve ser '+fmt.format(total/100);
+ const f=$('purchase-form'),vals=[...$('installments').querySelectorAll('.inst-value')].map(el=>Math.round(Number(el.value)*100));
+ const original=Math.round(Number(f.elements.valor_total.value)*100);
+ const totals=purchaseTotals(original,vals,Number(f.elements.quantidade.value),f.elements.forma_pagamento.value);
+ const ack=$('purchase-renegotiation-ack'),panel=$('purchase-renegotiation');
+ panel.hidden=!totals.renegotiation;
+ if(!totals.renegotiation||purchaseConfirmedSignature!==purchaseSignature())clearPurchaseConfirmation();
+ if(totals.renegotiation){
+  $('purchase-original').textContent=fmt.format(original/100);
+  $('purchase-extra').textContent=fmt.format(totals.extra/100);
+  $('purchase-negotiated').textContent=fmt.format(totals.sum/100);
+ }
+ const ok=totals.valid&&(totals.sum===original||(totals.renegotiation&&ack.checked&&purchaseConfirmedSignature===purchaseSignature()));
+ $('installment-check').textContent=!totals.valid?'Confira a quantidade e os valores positivos das parcelas.':totals.renegotiation?(ok?'Renegociação confirmada: '+fmt.format(totals.sum/100):'O total dos boletos inclui encargos. Confira os valores e marque a confirmação abaixo.'):ok?'Parcelas conferidas: soma igual a '+fmt.format(original/100):'A soma das parcelas é '+fmt.format(totals.sum/100)+' e deve ser '+fmt.format(original/100);
  $('installment-check').className='note '+(ok?'ok':'bad');
  return ok;
 }
@@ -3888,14 +3928,16 @@ async function savePurchase(e){
   }));
   if(items.some(x=>!x.vencimento||x.valor_cheio<=0))throw Error('Preencha datas e valores das parcelas.');
   const ref=f.dataset.operacaoChave||(f.dataset.operacaoChave='site-financeiro-compra-'+crypto.randomUUID());
-  const {data:purchaseId,error:err}=await db.rpc('fin_criar_compra_parcelada',{
-   p_fornecedor:d.fornecedor_id,p_data:d.data_compra,p_descricao:d.descricao.trim(),
-   p_forma:d.forma_pagamento,p_valor_total:cents/100,p_parcelas:items,p_referencia_client:ref
-  });
+  const actual=items.reduce((s,x)=>s+Math.round(x.valor_cheio*100),0);
+  const renegotiation=d.forma_pagamento==='boleto'&&actual>cents;
+  const common={p_fornecedor:d.fornecedor_id,p_data:d.data_compra,p_descricao:d.descricao.trim(),p_parcelas:items,p_referencia_client:ref};
+  const {data:purchaseId,error:err}=renegotiation?await db.rpc('fin_criar_renegociacao_boletos',{
+   ...common,p_valor_original:cents/100,p_total_confirmado:actual/100,p_ciente:$('purchase-renegotiation-ack').checked&&purchaseConfirmedSignature===purchaseSignature()
+  }):await db.rpc('fin_criar_compra_parcelada',{...common,p_forma:d.forma_pagamento,p_valor_total:cents/100});
   if(err)throw err;
   if(!purchaseId)throw Error('O servidor não confirmou a compra.');
   delete f.dataset.operacaoChave;
-  msg('purchase-status','Compra oficial e '+items.length+' parcela(s) gravadas. Baixas serão registradas separadamente.');
+  msg('purchase-status',(renegotiation?'Renegociação confirmada de '+fmt.format(actual/100)+' em ':'Compra oficial: ')+items.length+' parcela(s) gravadas. Baixas serão registradas separadamente.');
   f.reset();updateInstallments();await render();await window.frOperationalPayablesUI?.refresh?.();window.frFinanceUI?.afterSaved('purchase');
  }catch(err){msg('purchase-status','Não foi possível concluir: '+err.message,true)}finally{b.disabled=false}
 }
@@ -3925,7 +3967,12 @@ async function init(){
   $('installment-count').addEventListener('change',()=>{$('installments').innerHTML='';updateInstallments()});
   $('purchase-due').addEventListener('change',()=>{$('installments').innerHTML='';updateInstallments()});
   $('purchase-form').elements.valor_total.addEventListener('input',()=>{$('installments').innerHTML='';updateInstallments()});
-  $('installments').addEventListener('input',checkInstallments);
+  $('installments').addEventListener('input',()=>{clearPurchaseConfirmation();checkInstallments()});
+  $('purchase-form').elements.forma_pagamento.addEventListener('change',()=>{clearPurchaseConfirmation();checkInstallments()});
+  $('purchase-form').addEventListener('input',e=>{if(['fornecedor_id','data_compra','descricao'].includes(e.target.name)){clearPurchaseConfirmation();checkInstallments()}});
+  $('purchase-renegotiation-ack').addEventListener('change',()=>{purchaseConfirmedSignature=$('purchase-renegotiation-ack').checked?purchaseSignature():null;checkInstallments()});
+  $('modal-purchase').addEventListener('close',()=>{clearPurchaseConfirmation();checkInstallments()});
+  $('purchase-equal-apply').addEventListener('click',()=>{const value=Number($('purchase-equal-value').value);if(!Number.isFinite(value)||value<=0||Math.abs(value*100-Math.round(value*100))>0.000001){msg('purchase-status','Informe um valor positivo com até duas casas decimais.',true);return;}const fields=[...$('installments').querySelectorAll('.inst-value')];if(!fields.length){msg('purchase-status','Informe o valor original, a quantidade e o primeiro vencimento.',true);return;}fields.forEach(el=>el.value=value.toFixed(2));clearPurchaseConfirmation();checkInstallments();msg('purchase-status','Valor aplicado a '+fields.length+' parcelas. Confira os vencimentos e o total.');});
   updateInstallments();
   $('move-form').elements.meio_pagamento.addEventListener('change',e=>{
     if(e.target.value==='cartao_credito')openCreditPurchaseFromMovement();
@@ -3995,6 +4042,6 @@ init();
 <script src="./financeiro-cartoes-categorias.js?v=20261126pendentes2" defer></script>
 <script src="./financeiro-auditoria-estado-core.js?v=20261119supplier2" defer></script>
 <script src="./financeiro-auditoria-estado-ui.js?v=20261119supplier2" defer></script>
-<script src="./financeiro-central-auditoria.js?v=20261119supplier2" defer></script>
+<script src="./financeiro-central-auditoria.js?v=20261201reneg1" defer></script>
 <script src="./financeiro-pendencias.js?v=20261126pendencias1" defer></script>
 </body></html>
