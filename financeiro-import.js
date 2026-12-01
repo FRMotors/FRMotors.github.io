@@ -1092,6 +1092,7 @@ function init(){
  $('reconcile-submit').addEventListener('click',reconcile);
  updateKind();
 }
-window.frImportUI={refresh,parseCSV,parseOFX,numMoney,dateISO,__test:{invoiceCardKey,invoiceAccountName,previousInvoicePayment}};
+window.frImportUI={refresh,parseCSV,parseOFX,numMoney,dateISO};
+window.frImportUI.__test={invoiceCardKey,invoiceAccountName,previousInvoicePayment};
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
 })();
