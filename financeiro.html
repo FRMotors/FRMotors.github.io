@@ -666,6 +666,17 @@
 .purchase-renegotiation .purchase-renegotiation-ack{display:flex;align-items:flex-start;gap:8px;font-size:12px;font-weight:650;line-height:1.4}
 .purchase-renegotiation-ack input{flex:0 0 auto;width:18px;height:18px;accent-color:#167984}
 @media(max-width:560px){.purchase-renegotiation-grid{grid-template-columns:1fr}.purchase-equal-installments button{width:100%}}
+</style><style>
+#import-invoice-confirmation{margin:12px 16px;padding:12px;border:1px solid #b9d6d6;border-radius:10px;background:#f7fbfb}
+#import-invoice-confirmation[hidden]{display:none!important}
+#import-invoice-confirmation .info-note{padding:0;margin:8px 0}
+.import-invoice-fields{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.import-invoice-fields label{display:grid;gap:4px;min-width:0;font-size:12px;font-weight:700}
+.import-invoice-fields input{width:100%;min-width:0}
+.import-invoice-ack{display:flex;align-items:flex-start;gap:8px;font-size:12px;font-weight:650;line-height:1.4}
+.import-invoice-ack input{flex:0 0 auto;width:18px;height:18px;accent-color:#167984}
+@media(max-width:800px){.import-invoice-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:460px){.import-invoice-fields{grid-template-columns:1fr}}
 </style></head>
 <body>
 <div class="sidebar-overlay" id="sidebar-overlay" hidden></div>
@@ -3126,7 +3137,20 @@
       <div><span>Ignorados / inválidos</span><strong id="import-count-skipped">0</strong></div>
       <div><span>Total líquido selecionado</span><strong id="import-total-selected">R$ 0,00</strong></div>
     </div>
-    <p class="info-note import-classification-note">Edição individual: o nome personalizado é opcional; a categoria já vem preenchida, mas você pode escolher ou digitar outra. Uma edição manual tem prioridade sobre regras automáticas de PIX. Nem a descrição original nem a identidade bancária serão alteradas.</p>
+    <section class="import-invoice-confirmation" id="import-invoice-confirmation" hidden>
+ <strong>Confirmar a fatura do cartão</strong>
+ <p class="info-note">Informe o total a pagar impresso na fatura, não o total líquido dos lançamentos selecionados. A fatura aparecerá em Cartões e na Agenda, sem criar saída bancária.</p>
+ <div class="import-invoice-fields">
+  <label>Cartão da fatura<input id="import-invoice-card" maxlength="120" placeholder="Ex.: BRADESCO PRIME" list="import-invoice-card-options"><datalist id="import-invoice-card-options"><option value="BRADESCO PRIME"><option value="SICOOB"><option value="BRAD. FERNANDA"><option value="ITAU FERNANDA"><option value="ITAU FRED"></datalist></label>
+  <label>Mês de referência<input type="month" id="import-invoice-month"></label>
+  <label>Total da fatura (R$)<input id="import-invoice-total" inputmode="decimal" placeholder="0,00" maxlength="25"></label>
+  <label>Vencimento (opcional)<input type="date" id="import-invoice-due"></label>
+ </div>
+ <p class="info-note" id="import-invoice-evidence"></p>
+ <label class="import-invoice-ack"><input type="checkbox" id="import-invoice-ack"> Confirmo o cartão, o mês e o valor total da fatura, inclusive se for diferente da planilha. Pagamentos anteriores não serão baixados automaticamente.</label>
+ <p id="import-invoice-status" class="info-note" role="status" aria-live="polite"></p>
+</section>
+<p class="info-note import-classification-note">Edição individual: o nome personalizado é opcional; a categoria já vem preenchida, mas você pode escolher ou digitar outra. Uma edição manual tem prioridade sobre regras automáticas de PIX. Nem a descrição original nem a identidade bancária serão alteradas.</p>
 <datalist id="import-category-options">
   <option value="PRÓ-LABORE"></option>
   <option value="SALÁRIOS"></option>
@@ -4004,7 +4028,7 @@ init();
 <script src="./financeiro-recebiveis.js?v=20261126usabilidade1" defer></script>
 <script src="./financeiro-sicoob.js?v=20261113paid3" defer></script>
 <script src="./financeiro-import-visibilidade.js?v=20261118visibilidade1" defer></script>
-<script src="./financeiro-import.js?v=20261119classe1" defer></script>
+<script src="./financeiro-import.js?v=20261201confirmatotal1" defer></script>
 <script src="./financeiro-classificacao-lote.js?v=20261126pendentes2" defer></script>
 <script src="./financeiro-import-categorias.js?v=20261126lote1" defer></script>
 <script src="./financeiro-regras-pix.js?v=20261116pixrules1" defer></script>
@@ -4022,7 +4046,7 @@ init();
 <script src="./financeiro-documentos-finalidade-core.js?v=20261123finalidade1" defer></script>
 <script src="./financeiro-documentos.js?v=20261123finalidade2" defer></script>
 <script src="./financeiro-cartoes-parcelados.js?v=20261118cartoes1" defer></script>
-<script src="./financeiro-conciliacao-documental.js?v=20261201faturaconfirmada1" defer></script>
+<script src="./financeiro-conciliacao-documental.js?v=20261201confirmatotal1" defer></script>
 <script src="./financeiro-vinculos-faturas.js?v=20261119layout2" defer></script>
 <script src="./financeiro-faturas-estado-core.js?v=20261201faturaconfirmada1" defer></script>
 <script src="./financeiro-agenda-boletos-core.js?v=20261123boletos1" defer></script>
@@ -4041,7 +4065,7 @@ init();
 <script src="./financeiro-categorias-relatorio.js?v=20261119match1" defer></script>
 <script src="./financeiro-relatorios-gerenciais.js?v=20261123manual1" defer></script>
 <script src="./financeiro-classificacao.js?v=20261126lote1" defer></script>
-<script src="./financeiro-faturas-cartoes.js?v=20261201faturaconfirmada1" defer></script>
+<script src="./financeiro-faturas-cartoes.js?v=20261201confirmatotal1" defer></script>
 <script src="./financeiro-cartoes-categorias.js?v=20261126pendentes2" defer></script>
 <script src="./financeiro-auditoria-estado-core.js?v=20261119supplier2" defer></script>
 <script src="./financeiro-auditoria-estado-ui.js?v=20261119supplier2" defer></script>

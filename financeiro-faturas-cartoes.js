@@ -146,9 +146,9 @@ function renderRows(){
     ['conciliada','externa','mista'].includes(f.status)?'cb-paid':
     f.status==='parcial'?'cb-partial':'cb-unpaid';
   return '<tr>'+
-   '<td><strong>'+esc(f.card)+'</strong><small>'+f.transactions+' lançamento(s) da planilha</small></td>'+
+   '<td><strong>'+esc(f.card)+'</strong><small>'+(f.confirmedTotal&&f.transactions===0?'Fatura importada':f.transactions+' lançamento(s) da planilha')+'</small></td>'+
    '<td>'+esc(monthBR(f.period))+'</td>'+
-   '<td class="money">'+money(f.total)+(f.confirmedTotal?'<small>Total confirmado · planilha: '+money(f.originalTotal)+'</small>':'')+'</td>'+
+   '<td class="money">'+money(f.total)+(f.confirmedTotal?'<small>Total confirmado'+(f.transactions>0?' · planilha: '+money(f.originalTotal):' na importação')+'</small>':'')+'</td>'+
    '<td class="money">'+(f.status==='declarada'&&f.paid===0?'—':money(f.paid))+
     (f.externalPaid>0?'<small>'+money(f.externalPaid)+' declarado sem extrato</small>':'')+'</td>'+
    '<td class="money"><strong>'+money(f.remaining)+'</strong></td>'+

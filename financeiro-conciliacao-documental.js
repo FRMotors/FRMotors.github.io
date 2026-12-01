@@ -99,7 +99,7 @@ function renderFaturas(){
    '<td class="money">'+brl(f.valor_positivo)+'</td>'+
    '<td class="money">'+brl(f.valor_ajustes)+
     (f.ajustes_negativos?'<small>'+f.ajustes_negativos+' ajustes negativos</small>':'')+'</td>'+
-   '<td class="money"><strong>'+brl(f.valor_documental)+'</strong>'+(f.valor_documental_planilha!=null?'<small>Total confirmado · planilha: '+brl(f.valor_documental_planilha)+'</small>':'')+
+   '<td class="money"><strong>'+brl(f.valor_documental)+'</strong>'+(f.valor_documental_planilha!=null?'<small>Total confirmado'+(f.quantidade_lancamentos>0?' · planilha: '+brl(f.valor_documental_planilha):' na importação')+'</small>':'')+
    (declaredFaturas.has(f.id)?'<small>Quitada por confirmação histórica</small>':
     partialFaturas.has(f.id)?'<small>Pagamento parcial informado · '+brl(partialFaturas.get(f.id))+'</small>':
     '<small>Pagamento não confirmado nesta base</small>')+'</td>'+
@@ -148,7 +148,7 @@ async function showInvoice(id){
    '<tr><td>'+h(date(x.data_evento))+'</td><td><strong>'+h(x.descricao)+'</strong>'+
     '<small>'+h(x.codigo_origem)+(x.parcela?' · parcela '+h(x.parcela):'')+'</small></td>'+
     '<td class="money">'+brl(x.valor_registrado)+'</td></tr>').join('');
-  set('dc-detail-status',all.length+' lançamentos do Excel, inclusive ajustes. Não são pagamentos de fatura.'+(f.valor_documental_planilha!=null?' A composição original soma '+brl(f.valor_documental_planilha)+'; o total confirmado da fatura é '+brl(f.valor_documental)+'.':''));
+  set('dc-detail-status',(all.length?all.length+' lançamentos do Excel, inclusive ajustes. Não são pagamentos de fatura.':'Fatura importada sem lançamentos correspondentes na planilha histórica.')+(f.valor_documental_planilha!=null?' A composição original soma '+brl(f.valor_documental_planilha)+'; o total confirmado da fatura é '+brl(f.valor_documental)+'.':''));
  }catch(e){
   if(version!==detailVersion)return;
   set('dc-detail-status','Não foi possível abrir a fatura documental: '+(e.message||e));

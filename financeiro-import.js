@@ -209,6 +209,35 @@ function mapColumns(){
  $('import-map-empty').classList.add('hidden');$('import-map').classList.remove('hidden');
 }
 function selectedKind(){return document.querySelector('input[name="import-kind"]:checked')?.value||'banco'}
+function invoiceCardKey(value){
+ const key=String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/[\s._-]+/g,' ').trim();
+ return ({'BRADESCO':'BRADESCO PRIME','BRAD PRIME':'BRADESCO PRIME','SICOOB VISA PLATINUM':'SICOOB','BRADESCO FERNANDA':'BRAD FERNANDA'})[key]||key;
+}
+function invoiceAccountName(value){const key=invoiceCardKey(value);return key==='BRADESCO PRIME'?'BRADESCO':key==='BRAD FERNANDA'?'BRAD. FERNANDA':key;}
+function previousInvoicePayment(row){
+ const desc=String(row.desc||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().trim();
+ return row.nature==='estorno'&&/^(?:PAGTO\.?\s+POR\s+DEB\.?\s+EM\s+C\s*\/\s*C|(?:PAGAMENTO|PAGTO\.?|PGTO\.?)\s+(?:DA\s+|DE\s+)?FATURA\b|PAGAMENTO RECEBIDO\b)/.test(desc);
+}
+function resetInvoiceConfirmation(clear=false){
+ const ack=$('import-invoice-ack');if(ack)ack.checked=false;
+ if(clear){for(const id of ['import-invoice-card','import-invoice-month','import-invoice-total','import-invoice-due'])if($(id))$(id).value='';}
+}
+function invoiceConfirmation(){
+ if(selectedKind()!=='cartao')return null;
+ const account=invoiceCardKey($('import-account').value),card=invoiceCardKey($('import-invoice-card')?.value),month=$('import-invoice-month')?.value||'',raw=$('import-invoice-total')?.value||'',total=numMoney(raw),due=$('import-invoice-due')?.value||null;
+ if(!account||!card||card!==account||!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)||!total||total<=0||total>=1000000000000||!$('import-invoice-ack')?.checked)return null;
+ return {card,month:month+'-01',total,due};
+}
+function setupInvoiceConfirmation(account){
+ const panel=$('import-invoice-confirmation');if(!panel)return;
+ panel.hidden=selectedKind()!=='cartao';
+ if(panel.hidden)return;
+ resetInvoiceConfirmation();
+ $('import-invoice-card').value=invoiceCardKey(account);
+ if(!$('import-invoice-total').value&&Number(current?.sicoob?.totalFaturaCentavos)>0)$('import-invoice-total').value=(current.sicoob.totalFaturaCentavos/100).toFixed(2).replace('.',',');
+ const refs=current?.paymentRefs||[];
+ $('import-invoice-evidence').textContent=refs.length?refs.length+' referência(s) de pagamento anterior serão guardadas separadamente, sem baixa automática.':'O total impresso é independente da soma dos lançamentos selecionados.';
+}
 function showSicoobPayments(){
  const payments=current?.sicoob?.pagamentosDocumentados||[];
  const card=$('sicoob-payments-panel');
@@ -259,6 +288,7 @@ async function saveSicoobPaymentsFromButton(){
 function updateKind(){
  previewGeneration++;duplicateCheckReady=false;duplicateInventory=new Map();
  const kind=selectedKind();
+ resetInvoiceConfirmation(true);
  $('import-sign-bank').classList.toggle('hidden',kind!=='banco');
  $('import-sign-card').classList.toggle('hidden',kind!=='cartao');
  $('import-preview-card').hidden=true;
@@ -279,6 +309,7 @@ async function readFile(){
   if(!['csv','ofx','qfx','xlsx','xls','pdf'].includes(ext))throw Error('Use CSV, OFX, QFX, XLS, XLSX ou PDF.');
   const hash=await hashHex(buffer);
   current={file,buffer,hash,ext,year:guessYear(file),rows:[],meta:[],workbook:null,special:false};
+  resetInvoiceConfirmation(true);
   if($('import-year'))$('import-year').value=String(current.year);
   $('import-preview-card').hidden=true;preview=[];invalid=0;
   if(ext==='csv'){
@@ -380,7 +411,7 @@ function validateSource(){
  if(account.length<2)throw Error('Informe um identificador para a conta ou cartão.');
  if(!$('import-col-date').value||!$('import-col-desc').value)throw Error('Selecione as colunas de data e descrição.');
  if($('import-col-amount').value===''&&$('import-col-debit').value===''&&$('import-col-credit').value==='')throw Error('Selecione a coluna de valor ou as colunas de débito/crédito.');
- return account;
+ return selectedKind()==='cartao'?invoiceAccountName(account):account;
 }
 function descriptionIdentity(desc){
  const value=String(desc||'');
@@ -405,7 +436,7 @@ function normalizedBankName(s){
 async function existingFinancialDuplicates(kind,account){
  const imports=await fetchAll(()=>db.from('fin_teste_importacoes')
   .select('id,conta_nome').eq('tipo',kind).order('criado_em',{ascending:false}));
- const ids=(imports||[]).filter(x=>normalizedBankName(x.conta_nome)===normalizedBankName(account)).map(x=>x.id);
+ const ids=(imports||[]).filter(x=>kind==='cartao'?invoiceCardKey(x.conta_nome)===invoiceCardKey(account):normalizedBankName(x.conta_nome)===normalizedBankName(account)).map(x=>x.id);
  const perFile=new Map();
  for(let n=0;n<ids.length;n+=30){
   const part=await fetchAll(()=>db.from('fin_teste_import_linhas')
@@ -450,13 +481,19 @@ async function buildPreview(){
   const account=validateSource();const rows=current.rows.slice(Number($('import-header').value)+1);
   if(rows.length>4000)throw Error('Arquivo com mais de 4.000 linhas. Faça uma exportação de período menor.');
   preview=[];invalid=0;let offset=Number($('import-header').value)+1;
+  const refs=(current.sicoob?.pagamentosDocumentados||[]).map((p,i)=>({indice:i,data:p.data,descricao:p.descricao,valor:p.valor}));
+  current.paymentRefs=selectedKind()==='cartao'?refs:[];
   const seen=new Map();
   for(let i=0;i<rows.length;i++){
    const r=rows[i],result=formatChoice(r);
    if(result.error){invalid++;continue;}
+   if(selectedKind()==='cartao'&&previousInvoicePayment(result)){
+    if(!refs.some(p=>p.data===result.date&&p.valor===result.valor&&p.descricao===result.desc))refs.push({indice:10000+i+offset,data:result.date,descricao:result.desc,valor:result.valor});
+    continue;
+   }
    // Identificador estável por arquivo e linha, não pelo valor interpretado.
    // Corrigir R$ 50.000 para R$ 500 na prévia não cria uma nova identidade.
-   const base=[selectedKind(),$('import-account').value.trim().toUpperCase(),
+   const base=[selectedKind(),account.toUpperCase(),
       current.hash,'linha:'+(i+offset)].join('|');
    const n=seen.get(base)||0;seen.set(base,n+1);
    const defaultSelected=current.meta[i]?.defaultInclude??result.defaultInclude;
@@ -465,9 +502,10 @@ async function buildPreview(){
       customDesc:'',category:importDefaultCategory(result.nature),categoryEdited:false,
       index:i+offset,duplicate:false,userToggled:false});
   }
-  if(!preview.length)throw Error('Nenhuma transação válida. Revise as colunas e o formato das datas.');
+  if(!preview.length&&!(selectedKind()==='cartao'&&current.paymentRefs.length))throw Error('Nenhuma transação válida. Revise as colunas e o formato das datas.');
   if(preview.length>1500)throw Error('Foram identificadas mais de 1.500 transações; selecione um período menor.');
   $('import-preview-card').hidden=false;
+  setupInvoiceConfirmation(account);
   notice('import-read-status','Comparando lançamentos com arquivos já importados desta conta ou cartão...');
   drawPreview();
   duplicateInventory=await existingFinancialDuplicates(selectedKind(),account);
@@ -521,7 +559,10 @@ function updateCounts(){
  $('import-count-selected').textContent=String(rows.length);
  $('import-count-skipped').textContent=String(invalid+preview.length-rows.length);
  $('import-total-selected').textContent=cash(selectedKind()==='banco'?net:-net);
- $('import-confirm').disabled=working||!duplicateCheckReady||rows.length===0||rows.length>1500||amountInvalid.length>0||labelInvalid.length>0;
+ const isCard=selectedKind()==='cartao',confirmed=invoiceConfirmation();
+ $('import-confirm').disabled=working||!duplicateCheckReady||(!isCard&&rows.length===0)||rows.length>1500||amountInvalid.length>0||labelInvalid.length>0||(isCard&&!confirmed);
+ $('import-confirm').textContent=isCard?'Importar e confirmar fatura':'Importar lançamentos selecionados';
+ if($('import-invoice-status'))$('import-invoice-status').textContent=isCard?(confirmed?'Total confirmado para '+confirmed.month.slice(0,7)+': '+cash(confirmed.total)+(rows.length?' · '+rows.length+' lançamento(s) selecionado(s).':' · Sem novos lançamentos; apenas o total será confirmado.'):'Confira o cartão, mês, total impresso e marque a confirmação.'):'';
  $('import-select-all').checked=preview.some(r=>!r.duplicate&&!r.reviewSameFile)&&preview.filter(r=>!r.duplicate&&!r.reviewSameFile).every(r=>r.selected);
  $('import-preview-warning').textContent=!duplicateCheckReady?
   'Verificação de repetições pendente para esta conta ou cartão. Não é possível importar enquanto a conferência não for concluída.':
@@ -539,7 +580,10 @@ async function saveImport(){
   if(!duplicateCheckReady)throw Error('A verificação de repetições ainda não foi concluída.');
   markRepeatedLines();
   const selected=preview.filter(x=>x.selected&&!x.duplicate);
-  if(!selected.length)throw Error('Nenhum lançamento novo para importar. Os repetidos foram bloqueados.');
+  const kind=selectedKind(),confirmed=invoiceConfirmation();
+  if(kind==='cartao'&&!confirmed)throw Error('Confirme o cartão, o mês e o total impresso da fatura.');
+  if(kind!=='cartao'&&!selected.length)throw Error('Nenhum lançamento novo para importar. Os repetidos foram bloqueados.');
+  if(kind==='cartao'&&selected.some(previousInvoicePayment))throw Error('Pagamento anterior não pode ser importado como estorno.');
   if(selected.some(r=>r.valor===null||!Number.isFinite(r.valor)||r.valor<=0))throw Error('Corrija os valores inválidos antes de importar.');
   const invalidLabel=selected.find(row=>importLabelError(row));
   if(invalidLabel)throw Error('Linha '+invalidLabel.index+': '+importLabelError(invalidLabel));
@@ -552,13 +596,19 @@ async function saveImport(){
    payload.push(importPayloadRow(row,fingerprint));
   }
   notice('import-save-status','Gravando '+payload.length+' movimentações verificadas no Supabase...');
-  const {data,error}=await db.rpc('fin_teste_importar_extrato',{
-   p_tipo:selectedKind(),p_conta:account,p_nome:current.file.name.slice(0,255),
-   p_hash:current.hash,p_linhas:payload
+  const common={p_conta:account,p_nome:current.file.name.slice(0,255),p_hash:current.hash,p_linhas:payload};
+  const {data,error}=kind==='cartao'?await db.rpc('fin_importar_fatura_confirmada',{
+   ...common,p_cartao:confirmed.card,p_mes:confirmed.month,p_total:confirmed.total,p_vencimento:confirmed.due,p_ciente:true,p_pagamentos:current.paymentRefs||[]
+  }):await db.rpc('fin_teste_importar_extrato',{
+   p_tipo:kind,...common
   });
   if(error)throw error;
   let evidenceMessage='';
-  if(current?.sicoob?.pagamentosDocumentados?.length){
+  if(kind==='cartao'){
+   if(!data?.fatura_id||Math.round(Number(data.valor_total)*100)!==Math.round(confirmed.total*100))throw Error('O servidor não confirmou o total da fatura.');
+   evidenceMessage=' Fatura de '+confirmed.month.slice(0,7)+' confirmada em '+cash(confirmed.total)+'. '+(data.referencias_pagamento||0)+' referência(s) de pagamentos anteriores guardadas sem baixa automática.';
+   resetInvoiceConfirmation();
+  }else if(current?.sicoob?.pagamentosDocumentados?.length){
     try{
       const saved=await saveSicoobPayments(account);
       evidenceMessage=' Referências de pagamentos anteriores guardadas: '+(saved.novos+saved.ja_existentes)+'.';
@@ -577,6 +627,10 @@ async function saveImport(){
     window.frPixRulesUI?.refresh?.()||Promise.resolve(),
     bankItau?(window.frHistoryUI?.refresh?.()||Promise.resolve()):Promise.resolve(),
     selectedKind()==='banco'?(window.frImportCategoriasUI?.refresh?.()||Promise.resolve()):Promise.resolve()]);
+  if(kind==='cartao'){
+   const cardUpdates=await Promise.allSettled([window.frCardBillsUI?.refresh?.(),window.frInvoicesAgendaUI?.refresh?.(),window.frRealDashboard?.refresh?.(),window.frForecastUI?.refresh?.(),window.frCardCategoriesUI?.refresh?.(),window.frDocsReconcileUI?.refresh?.(),window.frDocumentLinksUI?.refresh?.(true),window.frManagerReportsUI?.refresh?.(),window.frPendingUI?.refresh?.()]);
+   if(cardUpdates.some(x=>x.status==='rejected'))notice('import-save-status','Fatura confirmada em '+cash(confirmed.total)+', mas alguma tela não conseguiu atualizar. Atualize a página.',true);
+  }
   if(bankItau&&updates[3]?.status==='rejected'){
    const reason=String(updates[3].reason?.message||updates[3].reason||'erro desconhecido');
    notice('import-save-status','Extrato importado com sucesso, mas a atualização do Itaú não passou na conferência: '+reason+'. Nenhum dado homologado foi alterado.',true);
@@ -964,6 +1018,9 @@ function init(){
  $('import-header').addEventListener('change',mapColumns);
  $('import-preview-button').addEventListener('click',buildPreview);
  $('import-confirm').addEventListener('click',saveImport);
+ for(const id of ['import-invoice-card','import-invoice-month','import-invoice-total','import-invoice-due'])$(id)?.addEventListener('input',()=>{resetInvoiceConfirmation();updateCounts()});
+ $('import-invoice-ack')?.addEventListener('change',updateCounts);
+ $('import-account')?.addEventListener('input',()=>{if(!current||working)return;previewGeneration++;duplicateCheckReady=false;resetInvoiceConfirmation(true);$('import-preview-card').hidden=true;});
  $('sicoob-save-payments').addEventListener('click',saveSicoobPaymentsFromButton);
  $('import-preview-body').addEventListener('input',event=>{
   const name=event.target.closest('[data-import-label]');
@@ -1035,6 +1092,6 @@ function init(){
  $('reconcile-submit').addEventListener('click',reconcile);
  updateKind();
 }
-window.frImportUI={refresh,parseCSV,parseOFX,numMoney,dateISO};
+window.frImportUI={refresh,parseCSV,parseOFX,numMoney,dateISO,__test:{invoiceCardKey,invoiceAccountName,previousInvoicePayment}};
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
 })();
