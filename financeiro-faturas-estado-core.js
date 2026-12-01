@@ -32,6 +32,7 @@ function buildInvoiceStates(invoices,declarations,partials,fullPayments,agendas,
    paid>0?'parcial':'aberta';
   return {id:x.id,card:canonical(x.cartao_nome),originalCard:x.cartao_nome||'',
    period:x.mes_fatura,transactions:x.quantidade_lancamentos||0,total,paid,
+   confirmedTotal:x.valor_documental_planilha!=null,originalTotal:x.valor_documental_planilha!=null?cents(x.valor_documental_planilha):null,
    bankPaid,externalPaid,remaining,status,due:due.get(x.id)?.vencimento||null,
    notes:due.get(x.id)?.observacoes||''};
  });

@@ -146,9 +146,9 @@ function renderRows(){
     ['conciliada','externa','mista'].includes(f.status)?'cb-paid':
     f.status==='parcial'?'cb-partial':'cb-unpaid';
   return '<tr>'+
-   '<td><strong>'+esc(f.card)+'</strong><small>'+f.transactions+' lançamento(s)</small></td>'+
+   '<td><strong>'+esc(f.card)+'</strong><small>'+f.transactions+' lançamento(s) da planilha</small></td>'+
    '<td>'+esc(monthBR(f.period))+'</td>'+
-   '<td class="money">'+money(f.total)+'</td>'+
+   '<td class="money">'+money(f.total)+(f.confirmedTotal?'<small>Total confirmado · planilha: '+money(f.originalTotal)+'</small>':'')+'</td>'+
    '<td class="money">'+(f.status==='declarada'&&f.paid===0?'—':money(f.paid))+
     (f.externalPaid>0?'<small>'+money(f.externalPaid)+' declarado sem extrato</small>':'')+'</td>'+
    '<td class="money"><strong>'+money(f.remaining)+'</strong></td>'+
@@ -181,7 +181,7 @@ async function refresh(){
   if(accessError||allowed!==true)throw Error('Acesso financeiro não autorizado.');
   const [inv,dec,partial,full,agenda]=await Promise.all([
    fetchAll(()=>db.from('fin_faturas_historicas')
-    .select('id,cartao_nome,mes_fatura,valor_documental,quantidade_lancamentos')
+    .select('id,cartao_nome,mes_fatura,valor_documental,quantidade_lancamentos,valor_documental_planilha')
     .order('id')),
    fetchAll(()=>db.from('fin_faturas_quitacoes_declaradas')
     .select('fatura_id').order('registrado_em',{ascending:true})),

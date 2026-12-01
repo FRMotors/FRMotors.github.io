@@ -99,7 +99,7 @@ function renderFaturas(){
    '<td class="money">'+brl(f.valor_positivo)+'</td>'+
    '<td class="money">'+brl(f.valor_ajustes)+
     (f.ajustes_negativos?'<small>'+f.ajustes_negativos+' ajustes negativos</small>':'')+'</td>'+
-   '<td class="money"><strong>'+brl(f.valor_documental)+'</strong>'+
+   '<td class="money"><strong>'+brl(f.valor_documental)+'</strong>'+(f.valor_documental_planilha!=null?'<small>Total confirmado · planilha: '+brl(f.valor_documental_planilha)+'</small>':'')+
    (declaredFaturas.has(f.id)?'<small>Quitada por confirmação histórica</small>':
     partialFaturas.has(f.id)?'<small>Pagamento parcial informado · '+brl(partialFaturas.get(f.id))+'</small>':
     '<small>Pagamento não confirmado nesta base</small>')+'</td>'+
@@ -142,13 +142,13 @@ async function showInvoice(id){
   if(version!==detailVersion)return;
   const all=data||[];
   const total=all.reduce((sum,x)=>sum+Math.round(Number(x.valor_registrado)*100),0);
-  if(all.length!==f.quantidade_lancamentos||total!==Math.round(Number(f.valor_documental)*100))
+  if(all.length!==f.quantidade_lancamentos||total!==Math.round(Number(f.valor_documental_planilha??f.valor_documental)*100))
     throw Error('Os registros e o resumo divergem. Confira o arquivo antes de utilizar os valores.');
   if($('dc-detail-rows'))$('dc-detail-rows').innerHTML=all.map(x=>
    '<tr><td>'+h(date(x.data_evento))+'</td><td><strong>'+h(x.descricao)+'</strong>'+
     '<small>'+h(x.codigo_origem)+(x.parcela?' · parcela '+h(x.parcela):'')+'</small></td>'+
     '<td class="money">'+brl(x.valor_registrado)+'</td></tr>').join('');
-  set('dc-detail-status',all.length+' lançamentos do Excel, inclusive ajustes. Não são pagamentos de fatura.');
+  set('dc-detail-status',all.length+' lançamentos do Excel, inclusive ajustes. Não são pagamentos de fatura.'+(f.valor_documental_planilha!=null?' A composição original soma '+brl(f.valor_documental_planilha)+'; o total confirmado da fatura é '+brl(f.valor_documental)+'.':''));
  }catch(e){
   if(version!==detailVersion)return;
   set('dc-detail-status','Não foi possível abrir a fatura documental: '+(e.message||e));
@@ -169,7 +169,7 @@ async function refresh(){
     fetchAll(()=>db.from('fin_pix_debito_referencias')
      .select('id,documento_id,movimento_id,classificacao,criterio,justificativa,validado_em').order('validado_em',{ascending:false})),
     fetchAll(()=>db.from('fin_faturas_historicas')
-     .select('id,cartao_nome,mes_fatura,quantidade_lancamentos,ajustes_negativos,valor_positivo,valor_ajustes,valor_documental,status')
+     .select('id,cartao_nome,mes_fatura,quantidade_lancamentos,ajustes_negativos,valor_positivo,valor_ajustes,valor_documental,valor_documental_planilha,status')
      .order('mes_fatura',{ascending:false})),
     fetchAll(()=>db.from('fin_documentos_despesas')
      .select('id,grupo,incluir,codigo_origem,linha_excel,descricao,fornecedor_nome,cartao_nome,meio,vencimento,valor_registrado,valor_pago_informado,situacao_origem')
