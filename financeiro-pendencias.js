@@ -6,6 +6,7 @@ const money=c=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).
 const keys={agenda:['bills-late','receive-late','card-late','today','bill-undated','card-undated','receive-undated'],
  itau:['itau-new','itau-review'],cash:['cash-category'],card:['card-planilha','card-importado']};
 const ids=Object.values(keys).flat(),values=new Map(),states=new Map();
+const sourceLabels={agenda:'Agenda financeira',itau:'Itaú',cash:'Classificação de saídas',card:'Classificação de cartões'};
 let loading=null,started=false;
 function summarizeAgenda(items,today){
  const take=fn=>{const a=items.filter(fn);return {count:a.length,amount:a.reduce((s,x)=>s+x.rest,0)};};
@@ -26,12 +27,23 @@ function draw(){
   el.textContent=state==='ok'&&value?String(value.count):state==='error'?'Indisp.':'—';
   detail.textContent=state==='error'?'Não foi possível consultar':state!=='ok'?'Consultando...':
    (id==='today'?'A pagar e a receber · sem soma líquida':value?.amount!==undefined?money(value.amount):value?.count===0?'Nenhuma pendência':'Revisar registros');
-  tile?.classList.toggle('fp-attention',state==='ok'&&value?.count>0);
-  tile?.classList.toggle('fp-clear',state==='ok'&&value?.count===0);
+  const visible=state==='ok'&&value?.count>0;
+  if(tile){tile.hidden=!visible;tile.classList.toggle('fp-attention',visible);}
  }
- const errors=[...states.values()].filter(x=>x==='error').length,ok=[...states.values()].filter(x=>x==='ok').length;
- const status=$('fp-status');if(status)status.textContent=errors?errors+' fonte(s) indisponível(is). Atualize para tentar novamente; zero nunca substitui erro.':
-  ok===Object.keys(keys).length?'Atualizado às '+new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',hour:'2-digit',minute:'2-digit'}).format(new Date())+' · indicadores independentes, não somáveis.':'Consultando as fontes financeiras...';
+ const center=$('fp-center');
+ for(const group of center?.querySelectorAll?.('.fp-group')||[]){
+  group.hidden=!Array.from(group.querySelectorAll('.fp-tile')).some(tile=>!tile.hidden);
+ }
+ const errors=Object.keys(keys).filter(k=>states.get(k)==='error');
+ const allReady=Object.keys(keys).every(k=>states.get(k)==='ok');
+ const hasPending=ids.some(id=>{const group=Object.keys(keys).find(k=>keys[k].includes(id));return states.get(group)==='ok'&&values.get(id)?.count>0;});
+ const status=$('fp-status');
+ if(status){
+  status.textContent=errors.length?'Consulta indisponível: '+errors.map(k=>sourceLabels[k]).join(', ')+'. Atualize para tentar novamente.':
+   allReady?(hasPending?'Atualizado às '+new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',hour:'2-digit',minute:'2-digit'}).format(new Date()):'Nenhuma pendência financeira no momento.'):'Consultando as fontes financeiras...';
+  status.classList.toggle('fp-status-error',errors.length>0);
+ }
+ const note=$('fp-note');if(note)note.hidden=!hasPending;
 }
 function publish(group,data){
  if(!keys[group])return;
