@@ -400,7 +400,7 @@
               <option value="za">Nome Z-A</option>
             </select>
           </div>
-          <div class="inactive-sort-wrap"><label for="ccStatus">Situação</label><select id="ccStatus"><option value="todos">Todas</option><option value="pendente">Pendentes</option><option value="contatado">Contatados</option><option value="agendado">Agendados</option><option value="dispensado">Dispensados</option><option value="retornou">Retornaram</option></select></div>
+          <div class="inactive-sort-wrap"><label for="ccStatus">Situação</label><select id="ccStatus"><option value="todos">Todas</option><option value="pendente" selected>Pendentes</option><option value="contatado">Contatados</option><option value="agendado">Agendados</option><option value="dispensado">Dispensados</option><option value="retornou">Retornaram</option></select></div>
           <div class="inactive-select-group">
             <label class="inactive-select-all-box" for="inactiveSelectAllCheck">
               <input id="inactiveSelectAllCheck" type="checkbox">
@@ -613,11 +613,12 @@
 
   function switchMode(mode){
     viewMode=mode;$('#ccInactive').classList.toggle('primary',mode==='inativos');$('#ccContacts').classList.toggle('primary',mode==='contatos');
-    $('#ccStatus').value='todos';applyStatus();
+    $('#ccStatus').value=mode==='inativos'?'pendente':'todos';applyStatus();
   }
   function applyStatus(){
     const f=$('#ccStatus').value;
-    rows=(viewMode==='inativos'?allRows:contactRows).filter(r=>(viewMode==='inativos'?r.ccStatus!=='retornou':r.ccStatus!=='pendente')&&(f==='todos'||r.ccStatus===f));
+    const term=$('#inactiveSearch').value.trim().toLocaleUpperCase('pt-BR');
+    rows=(viewMode==='inativos'?allRows:contactRows).filter(r=>(viewMode==='inativos'?r.ccStatus!=='retornou':r.ccStatus!=='pendente')&&(f==='todos'||r.ccStatus===f)&&(viewMode==='inativos'||!term||[r.cliente,r.placa,r.veiculo,r.last_os_id,r.celular,r.telefone].join(' ').toLocaleUpperCase('pt-BR').includes(term)));
     selected.clear();render();updateSelection();
     const stats=[['Inativos',allRows.filter(r=>r.ccStatus!=='retornou').length],['Pendentes',allRows.filter(r=>r.ccStatus==='pendente').length],['Contatados / agendados',contactRows.filter(r=>['contatado','agendado'].includes(r.ccStatus)).length],['Retornaram',contactRows.filter(r=>r.ccStatus==='retornou').length]];
     $('#ccTotals').innerHTML=stats.map(([t,v])=>'<div class="cc-stat"><strong>'+v+'</strong>'+esc(t)+'</div>').join('');
@@ -809,14 +810,14 @@
       return;
     }
 
-    previewClientId=String(next.cod_cliente);
+    previewClientId=cycle(next);
     area.value=buildMessageFromTemplate(next);
   }
 
   function buildMessage(r){
     // Se o campo exibido ainda corresponde ao cliente atual, respeita edições manuais
     // feitas especificamente para ele. Caso contrário, gera novamente pelo modelo.
-    if(String(r?.cod_cliente)===String(previewClientId)){
+    if(r&&cycle(r)===previewClientId){
       return $('#inactiveWaText').value;
     }
     return buildMessageFromTemplate(r);
@@ -989,6 +990,7 @@
     const pending=[...selected.values()].filter(r=>bestPhone(r));
     if(!pending.length){$('#inactiveWaStatus').textContent='Nenhum contato selecionado disponível.';return}
     const r=pending[0],phone=bestPhone(r),message=buildMessage(r);
+    if(r.ccStatus!=='pendente'&&!confirm('Este cliente já tem uma situação registrada. Abrir o WhatsApp novamente?'))return;
     window.open('https://wa.me/'+encodeURIComponent(phone)+'?text='+encodeURIComponent(message),'_blank','noopener');
     selected.delete(cycle(r));
     render();
