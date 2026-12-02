@@ -32,6 +32,22 @@
   };
   const bestPhone=r=>cleanPhone(r.celular)||cleanPhone(r.telefone);
   const hasNumber=r=>Boolean(bestPhone(r));
+  function listPhone(v){
+    let p=String(v??'').replace(/\D/g,'');
+    if(p.length===10||p.length===11)p='55'+p;
+    return /^55[1-9][0-9]{9,10}$/.test(p)?'+'+p:'';
+  }
+  function collectFilteredPhones(records){
+    const phones=new Set();let withPhone=0;
+    for(const r of records){const found=[listPhone(r.celular),listPhone(r.telefone)].filter(Boolean);if(found.length)withPhone++;found.forEach(p=>phones.add(p));}
+    return {numbers:[...phones],withPhone,withoutPhone:records.length-withPhone};
+  }
+  function monthsBefore(iso,months){
+    const [y,m,d]=iso.split('-').map(Number);
+    const first=new Date(Date.UTC(y,m-1-months,1));
+    const end=new Date(Date.UTC(first.getUTCFullYear(),first.getUTCMonth()+1,0)).getUTCDate();
+    first.setUTCDate(Math.min(d,end));return first.toISOString().slice(0,10);
+  }
 
   function ensure(){
     if(ready)return true;
@@ -338,6 +354,7 @@
     style.textContent+=`
       .cc-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:8px 18px}.cc-tabs .btn{min-height:40px;white-space:normal}
       .cc-totals{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding:4px 18px 12px}.cc-stat{border:1px solid #dfe5e8;border-radius:9px;padding:8px;color:#51636b;font-size:11px}.cc-stat strong{display:block;font-size:19px;color:#17252d}.cc-row-actions{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin:8px 0 2px}.cc-row-actions .btn{font-size:11px;min-height:34px;padding:5px 8px}.cc-tag{border-radius:6px;background:#edf1f3;padding:5px 7px;font-weight:700;font-size:11px}.cc-tag.contatado,.cc-tag.agendado,.cc-tag.retornou{background:#e4f2e9;color:#17613d}.cc-tag.pendente{background:#fff1d1;color:#805000}
+      .cc-phone-panel{padding:12px 18px;border-bottom:1px solid #e8edef;background:#f7f9fa}.cc-phone-panel[hidden]{display:none!important}.cc-phone-panel textarea{width:100%;min-height:140px;max-height:250px;box-sizing:border-box;font:14px monospace;resize:vertical}.cc-phone-panel .btn{min-height:38px;margin-top:8px}.cc-phone-panel p{font-size:12px;margin:6px 0;color:#51636b}
       @media(max-width:600px){.cc-tabs,.cc-totals{padding-left:10px;padding-right:10px}.cc-totals{grid-template-columns:repeat(2,minmax(0,1fr))}}
     `;
     document.head.appendChild(style);
@@ -415,10 +432,18 @@
           <div class="inactive-selected-count" id="inactiveSelectedCount">0 selecionados</div>
           <button class="btn" id="inactiveSelectAll" type="button">Selecionar exibidos</button>
           <button class="btn" id="inactiveClear" type="button">Limpar seleção</button>
+          <button class="btn" id="ccPhoneListBtn" type="button">Lista de telefones</button>
           <button class="btn" id="inactiveExportVcf" type="button">Exportar .VCF</button>
           <button class="btn primary inactive-pdf-btn" id="inactiveExportPdf" type="button">Exportar PDF</button>
           <button class="btn primary" id="inactiveWhatsapp" type="button">WhatsApp (0)</button>
         </div>
+        <section class="cc-phone-panel" id="ccPhonePanel" hidden>
+          <strong>Telefones dos resultados filtrados</strong>
+          <p id="ccPhoneCount" role="status" aria-live="polite"></p>
+          <textarea id="ccPhoneText" readonly aria-label="Números de telefone, um por linha" rows="8"></textarea>
+          <button type="button" class="btn primary" id="ccPhoneCopy">Copiar lista</button>
+          <button type="button" class="btn" id="ccPhoneHide">Ocultar lista</button>
+        </section>
         <div class="inactive-wa-panel" id="inactiveWaPanel">
           <strong>Mensagem para os clientes selecionados</strong>
           <textarea id="inactiveWaText">${defaultWhatsappTemplate}</textarea>
@@ -455,8 +480,24 @@
     $('#ccContacts').onclick=()=>switchMode('contatos');
     $('#ccPreventive').onclick=()=>{if(trackingBusy)return;close();document.getElementById('preventiveBtn')?.click();};
     $('#ccStatus').onchange=()=>applyStatus();
+    $('#ccPhoneListBtn').onclick=async()=>{
+      if(!state.user)return;
+      $('#ccPhonePanel').hidden=false;
+      await search();
+      if(state.user&&!$('#ccPhonePanel').hidden)$('#ccPhonePanel').scrollIntoView({block:'nearest',behavior:'smooth'});
+    };
+    $('#ccPhoneHide').onclick=()=>{$('#ccPhonePanel').hidden=true;$('#ccPhoneText').value='';};
+    $('#ccPhoneCopy').onclick=async()=>{
+      const field=$('#ccPhoneText'),value=field.value;
+      if(!state.user||!value||$('#ccPhoneCopy').disabled)return;
+      try{await navigator.clipboard.writeText(value);$('#ccPhoneCount').textContent='Lista copiada: '+value.split('\n').length+' número(s).';}
+      catch(_){field.focus();field.select();$('#ccPhoneCount').textContent='Selecione e copie os números manualmente.';}
+    };
+    for(const id of ['inactiveDate','inactiveMinDate','inactiveMonths','inactiveService','inactiveSearch']){
+      $('#'+id).addEventListener('input',()=>invalidatePhones('Filtros alterados. Clique em Pesquisar ou Lista de telefones para atualizar.'));
+    }
     window.addEventListener('fr-central-return',()=>{if(state.user)open(true);});
-    db.auth.onAuthStateChange(event=>{if(event==='SIGNED_OUT'){searchVersion++;rows=[];allRows=[];contactRows=[];selected.clear();hasSearched=false;canTrack=false;close();$('#inactiveResults').replaceChildren();$('#ccTotals').replaceChildren();}});
+    db.auth.onAuthStateChange(event=>{if(event==='SIGNED_OUT'){searchVersion++;rows=[];allRows=[];contactRows=[];selected.clear();hasSearched=false;canTrack=false;close();$('#inactiveResults').replaceChildren();$('#ccTotals').replaceChildren();$('#ccPhonePanel').hidden=true;invalidatePhones('');}});
     $('#inactiveClose').onclick=close;
     $('#inactiveSearchBtn').onclick=search;
     $('#inactiveSearch').addEventListener('keydown',e=>{if(e.key==='Enter')search()});
@@ -611,6 +652,8 @@
     }catch(e){console.warn('Catálogo de serviços',e)}
   }
 
+  function invalidatePhones(message){$('#ccPhoneText').value='';$('#ccPhoneCount').textContent=message;$('#ccPhoneCopy').disabled=true;}
+  function refreshPhones(records){if($('#ccPhonePanel').hidden)return;const result=collectFilteredPhones(records);$('#ccPhoneText').value=result.numbers.join('\n');$('#ccPhoneCount').textContent=result.numbers.length+' número(s) único(s) · '+result.withPhone+' registro(s) com telefone válido · '+result.withoutPhone+' sem telefone válido. Um número por linha.';$('#ccPhoneCopy').disabled=!result.numbers.length;}
   function switchMode(mode){
     viewMode=mode;$('#ccInactive').classList.toggle('primary',mode==='inativos');$('#ccContacts').classList.toggle('primary',mode==='contatos');
     $('#ccStatus').value=mode==='inativos'?'pendente':'todos';applyStatus();
@@ -655,6 +698,7 @@
     const services=[...selectedServices];
     if(typedService && !services.some(s=>s.toLocaleLowerCase('pt-BR')===typedService.toLocaleLowerCase('pt-BR')))services.push(typedService);
     const term=$('#inactiveSearch').value.trim()||null;
+    hasSearched=false;invalidatePhones('Atualizando a lista conforme os filtros…');
     summary.textContent='Pesquisando...';
     box.innerHTML='<div class="inactive-empty">Consultando histórico de O.S. e serviços...</div>';
 
@@ -681,11 +725,24 @@
       const map=new Map(tracking.map(t=>[String(t.cod_cliente)+':'+String(t.ultima_os),t]));
       allRows=(data||[]).filter(r=>!eligible||eligible.has(cycle(r))).map(r=>{const t=map.get(cycle(r));return {...r,ccStatus:t?.situacao||'pendente',ccUpdated:t?.atualizado_em||null};});
       const activeByCycle=new Map(allRows.map(r=>[cycle(r),r]));
-      contactRows=history.map(h=>({...h,...(activeByCycle.get(cycle(h))||{}),ccStatus:h.retornou?'retornou':h.situacao,ccUpdated:h.atualizado_em}));
+      let serviceClients=null;
+      if(services.length&&permitted){
+        serviceClients=new Set();let offset=0;
+        for(;;){
+          const result=await db.rpc('shoficina_clientes_inativos_v4',{p_reference_date:date,p_months:0,p_last_visit_until:null,p_services:services,p_search:null,p_limit:2000}).range(offset,offset+499);
+          if(result.error)throw result.error;
+          for(const row of result.data||[])serviceClients.add(String(row.cod_cliente));
+          if((result.data||[]).length<500)break;offset+=result.data.length;
+        }
+      }
+      if(version!==searchVersion||state.user?.id!==user)return;
+      const cutoff=monthsBefore(date||today,months);
+      contactRows=history.filter(h=>{const visit=String(h.last_visit||'').slice(0,10);return !!visit&&visit<=cutoff&&(!minDate||visit<=minDate)&&(!serviceClients||serviceClients.has(String(h.cod_cliente)));}).map(h=>({...h,...(activeByCycle.get(cycle(h))||{}),ccStatus:h.retornou?'retornou':h.situacao,ccUpdated:h.atualizado_em}));
       hasSearched=true;applyStatus();
     }catch(e){
       if(version!==searchVersion)return;
       console.error(e);
+      hasSearched=false;rows=[];allRows=[];contactRows=[];selected.clear();invalidatePhones('Não foi possível atualizar os telefones. Tente pesquisar novamente.');
       summary.textContent='Erro na consulta.';
       box.innerHTML='<div class="inactive-empty">Não foi possível consultar os clientes inativos.</div>';
     }
@@ -693,7 +750,8 @@
 
   function render(){
     const box=$('#inactiveResults');
-    if(!rows.length){box.innerHTML='<div class="inactive-empty">Nenhum cliente encontrado com esses filtros.</div>';return}
+    if(!hasSearched){invalidatePhones('Pesquise para atualizar os telefones.');return;}
+    if(!rows.length){box.innerHTML='<div class="inactive-empty">Nenhum cliente encontrado com esses filtros.</div>';refreshPhones([]);return}
 
     const mode=$('#inactiveSort')?.value||'recent';
     const collator=new Intl.Collator('pt-BR',{sensitivity:'base',numeric:true});
@@ -711,6 +769,7 @@
       });
     }
 
+    refreshPhones(displayRows);
     let lastLetter='';
     box.innerHTML=displayRows.map(r=>{
       const id=cycle(r),checked=selected.has(id);
