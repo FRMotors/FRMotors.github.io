@@ -1,8 +1,11 @@
-const CACHE_NAME = "frmotors-github-v4-5-16";
+const CACHE_NAME = "frmotors-github-v4-5-17-os";
 const APP_SHELL = [
   "./",
   "./index.html",
   "./orcamentos.html",
+  "./ordem-de-servico.html",
+  "./os-modelo-v4.png",
+  "./os-diagrama-v4.png",
   "./dashboard.html",
   "./dashboard-data-v4481.js?build=20261016b",
   "./manifest.webmanifest",
