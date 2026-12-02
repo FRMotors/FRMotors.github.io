@@ -110,7 +110,7 @@
             <h3 id="maintenanceHistoryTitle">Histórico de manutenção</h3>
             <p>Pesquise pela placa, pelo nome do cliente ou pelo número da O.S. para ver peças e serviços já registrados.</p>
           </div>
-          <button class="btn" id="maintenanceHistoryCloseBtn" type="button">Fechar</button>
+          <button class="btn" id="maintenanceHistoryCloseBtn" type="button" aria-label="Fechar" title="Fechar" style="font-size:22px;line-height:1;min-width:44px;min-height:44px;flex-shrink:0">&times;</button>
         </div>
         <div class="maintenance-search">
           <input id="maintenanceHistorySearch" placeholder="Ex.: 9953, EUU4F32 ou EASYCAR VEÍCULOS" autocomplete="off">
@@ -128,8 +128,6 @@
     qs('#maintenanceHistoryCloseBtn').addEventListener('click', closeHistory);
     qs('#maintenanceHistorySearchBtn').addEventListener('click', searchHistory);
     qs('#maintenanceHistorySearch').addEventListener('keydown',e=>{if(e.key==='Enter')searchHistory()});
-    modal.addEventListener('click',e=>{if(e.target===modal)closeHistory()});
-    document.addEventListener('keydown',e=>{if(e.key==='Escape'&&modal.classList.contains('show'))closeHistory()});
 
     initialized = true;
     return true;
