@@ -71,11 +71,19 @@ test('Pagamento bancário fora de três dias exige motivo, mas é localizável',
  h.el('op-pay-reason').value='Pagamento realizado após vencimento, comprovante confirmado.';
  assert.equal(h.recalc(),true);
 });
-test('Boleto avulso conserva a janela rígida e não aceita ajuste da planilha',()=>{
- const h=harness({tipo:'avulso',paidValue:450});
- assert.equal(h.available().length,0);
- h.el('op-pay-adjust').value='-50.00';
+test('Boleto avulso permite pagamentos fora da janela com justificativa e juros, sem ajuste da planilha',()=>{
+ const h=harness({tipo:'avulso',docValue:204.90,paidValue:204.97,due:'2026-11-17',paidDate:'2026-12-02'});
+ assert.equal(h.available().length,1);
+ h.el('op-pay-fees').value='0.07';
  assert.equal(h.recalc(),false);
+ h.el('op-pay-reason').value='Pagamento atrasado conferido no extrato.';
+ assert.equal(h.recalc(),true);
+ h.el('op-pay-date-filter').value='2026-11-17';
+ assert.equal(h.available().length,0);
+ h.el('op-pay-date-filter').value='2026-12-02';
+ assert.equal(h.available().length,1);
+ h.el('op-pay-search').value='02/12/2026';
+ assert.equal(h.available().length,1);
 });
 test('Desconto real com data próxima permanece no fluxo original sem ajuste',()=>{
  const h=harness({paidDate:'2026-11-16'});
@@ -96,8 +104,9 @@ test('Interface possui busca, valor real, ajuste, justificativa e ação guiada'
   assert.match(html,new RegExp('id="'+id+'"'));
  assert.match(html,/Ajuste do valor original da planilha/);
  assert.match(html,/Nenhum novo pagamento é criado|A baixa nunca inventa pagamentos/);
- assert.match(js,/fin_baixa_operacional_ajustada/);
- assert.match(js,/fin_teste_conciliar_aberto_excel_ajustado/);
+ assert.match(js,/fin_baixa_operacional_vincular_v2/);
+ assert.match(js,/extrato_itau_homologado/);
+ assert.match(js,/mirroredTests\.has/);
  assert.match(js,/if\(!response\.data\|\|!response\.data\.vinculo_id\)/);
 });
 test('Schema preserva referência original e guarda apenas ajuste justificado',()=>{

@@ -2072,8 +2072,9 @@
                 <label style="grid-column:1/-1">Saída já confirmada no Fluxo de Caixa ou extrato importado
                   <select id="op-pay-movement" required><option value="">Selecione um boleto primeiro</option></select>
                 </label>
-                <label style="grid-column:1/-1">Buscar pagamento por valor, descrição ou data
-                  <input id="op-pay-search" type="search" autocomplete="off" placeholder="Ex.: 430,00 ou fornecedor ou 2026-11">
+                <label>Data do pagamento (opcional)<input type="date" id="op-pay-date-filter"></label>
+                <label>Buscar pagamento por valor, descrição ou data
+                  <input id="op-pay-search" type="search" autocomplete="off" placeholder="Ex.: 204,97, Telefônica ou 02/12/2026">
                 </label>
                 <p id="op-pay-movement-count" class="info-note" role="status" style="grid-column:1/-1">Selecione um boleto para consultar os pagamentos.</p>
                 <div style="grid-column:1/-1" class="fin-op-base">
@@ -2096,6 +2097,7 @@
               </div>
               <div class="fin-op-adjust-actions">
                 <button type="button" id="op-pay-use-difference" class="btn" hidden>Aplicar diferença como desconto comprovado</button>
+                <button type="button" id="op-pay-use-fees" class="btn" hidden>Aplicar diferença como juros comprovados</button>
                 <button type="button" id="op-pay-use-adjust" class="btn" hidden>Usar diferença como ajuste da planilha</button>
               </div>
               <p id="op-pay-info" class="info-note" role="status">O valor da planilha pode diferir do pagamento real. Registre o ajuste e a justificativa, sem criar outra saída.</p>
@@ -2104,7 +2106,7 @@
               <p id="op-pay-error" class="status" role="alert"></p>
               <div class="form-actions"><button type="button" class="btn" data-op-close="op-pay-dialog">Cancelar</button>
                <button type="submit" id="op-pay-confirm" class="btn btn-primary" disabled>Confirmar baixa sem duplicação</button></div>
-              <p class="info-note">Em boletos importados, pagamentos com valor diferente ou fora dos três dias do vencimento podem ser vinculados com justificativa. Desconto e juros devem refletir fatos comprovados; uma correção do valor original deve usar “Ajuste da planilha”. Se o pagamento não constar na lista, importe o extrato primeiro. A baixa nunca inventa pagamentos.</p>
+              <p class="info-note">Pagamentos de boletos avulsos e da planilha podem ter qualquer data. Diferença superior a três dias exige justificativa; o sistema não gera outra saída. Desconto e juros devem refletir fatos comprovados; uma correção do valor original deve usar “Ajuste da planilha”. Se o pagamento não constar na lista, importe o extrato primeiro. A baixa nunca inventa pagamentos.</p>
             </div>
           </form>
         </dialog>
@@ -4041,7 +4043,7 @@ init();
 <script src="./financeiro-itau-homologacao.js?v=20261126pendencias1" defer></script>
  <script src="./financeiro-contas-homologadas.js?v=20261116abertos2" defer></script>
 <script src="./financeiro-contas-operacionais.js?v=20261126usabilidade1" defer></script>
-<script src="./financeiro-baixas-operacionais.js?v=20261123ajuste1" defer></script>
+<script src="./financeiro-baixas-operacionais.js?v=20261202buscapagamento1" defer></script>
 <script src="./financeiro-documentos-status-core.js?v=20261119supplier2" defer></script>
 <script src="./financeiro-documentos-finalidade-core.js?v=20261123finalidade1" defer></script>
 <script src="./financeiro-documentos.js?v=20261123finalidade2" defer></script>

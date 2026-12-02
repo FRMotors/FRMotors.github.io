@@ -80,12 +80,13 @@ function availableBank(doc){
  if(!doc)return [];
  const paid=paidLinks().movement;
  const search=String($('op-pay-search')?.value||'').trim().toLocaleLowerCase('pt-BR');
+ const paymentDate=$('op-pay-date-filter')?.value||'';
  return movements.filter(x=>{
   if((x.source==='fluxo'&&otherUsed.has(x.ref))||
     (x.source==='extrato'&&testUsed.has(x.ref))||paid.has(x.id))return false;
-  if(doc.tipo!=='homologado'&&dayGap(doc,x)>3)return false;
+  if(paymentDate&&x.data_movimento!==paymentDate)return false;
   if(!search)return true;
-  const corpus=[x.descricao,x.data_movimento,brl(x.valor),String(x.valor),
+  const corpus=[x.descricao,x.data_movimento,String(x.data_movimento).split('-').reverse().join('/'),brl(x.valor),String(x.valor),
     Number(x.valor).toFixed(2).replace('.',','),x.source==='fluxo'?'fluxo':'extrato']
     .join(' ').toLocaleLowerCase('pt-BR');
   return corpus.includes(search);
@@ -118,18 +119,18 @@ function updateBank({preserve=false}={}){
  const all=availableBank(doc),limit=250,candidates=all.slice(0,limit);
  const opts=candidates.map(x=>new Option(brl(x.valor)+' · '+dateBR(x.data_movimento)+' · '+x.descricao.slice(0,45)+
   (x.source==='extrato'?' · Extrato importado':' · Fluxo homologado')+
-  (doc?.tipo==='homologado'&&dayGap(doc,x)>3?' · Data diferente: '+dayGap(doc,x)+' dias':''),x.id));
+  (dayGap(doc,x)>3?' · Data diferente: '+dayGap(doc,x)+' dias':''),x.id));
  $('op-pay-movement').replaceChildren(new Option(doc?'Selecione uma saída já paga':'Selecione primeiro o boleto',''),...opts);
  if(candidates.some(x=>x.id===previous))$('op-pay-movement').value=previous;
  write('op-pay-movement-count',doc?
   all.length+' saída(s) disponíveis'+(all.length>limit?' · exibindo as '+limit+' primeiras. Use a busca para localizar outra.':'')+
-  ' Apenas a saída selecionada será vinculada.':
+  ' Pagamentos já vinculados e cópias homologadas ficam ocultos. Use a data do pagamento para conferir todas as saídas daquele dia.':
   'Selecione um boleto para consultar os pagamentos.');
  write('op-pay-base',doc?brl(doc.valor):'—');
  write('op-pay-base-label',doc?.tipo==='avulso'?'Valor de referência do boleto':'Valor original da planilha');
  write('op-pay-source',doc?doc.origem+' · '+doc.fornecedor+' · vencimento '+dateBR(doc.vencimento):'Selecione um compromisso.');
  if($('op-pay-adjust-wrap'))$('op-pay-adjust-wrap').hidden=doc?.tipo!=='homologado';
- if($('op-pay-reason-wrap'))$('op-pay-reason-wrap').hidden=doc?.tipo!=='homologado';
+ if($('op-pay-reason-wrap'))$('op-pay-reason-wrap').hidden=!doc;
  if(!preserve){
   $('op-pay-discount').value='0.00';$('op-pay-fees').value='0.00';
   $('op-pay-adjust').value='0.00';$('op-pay-reason').value='';
@@ -162,8 +163,9 @@ function recalc(){
  const adjust=doc?.tipo==='homologado'?signed:0;
  const full=doc?cents(doc.valor):null,paid=bank?cents(bank.valor):null;
  const gap=dayGap(doc,bank);
- const outside=doc?.tipo==='homologado'&&bank?.source==='fluxo'&&gap>3;
- const needsReason=Boolean(doc?.tipo==='homologado'&&(adjust!==0||outside));
+ const outside=Boolean(doc&&bank&&gap>3);
+ const needsReason=Boolean(doc&&bank&&(adjust!==0||outside));
+ if($('op-pay-reason-wrap'))$('op-pay-reason-wrap').hidden=!(doc?.tipo==='homologado'||outside);
  const reason=String($('op-pay-reason')?.value||'').trim();
  const reasonValid=reason.length>=12&&reason.length<=500;
  const calc=full===null||disc===null||fees===null||adjust===null?
@@ -175,6 +177,8 @@ function recalc(){
  const neededAdjustment=full!==null&&disc!==null&&fees!==null&&paid!==null?
   paid-(full-disc+fees):null;
  $('op-pay-use-difference').hidden=!(doc&&bank&&diff>0&&diff<=full&&disc!==diff);
+ const neededFees=full!==null&&paid!==null&&disc!==null&&adjust!==null?paid-full+disc-adjust:null;
+ if($('op-pay-use-fees'))$('op-pay-use-fees').hidden=!(doc&&bank&&neededFees!==null&&neededFees>0&&fees!==neededFees);
  $('op-pay-use-adjust').hidden=!(doc?.tipo==='homologado'&&bank&&
   neededAdjustment!==null&&neededAdjustment!==0&&adjust!==neededAdjustment);
  $('op-pay-confirm').disabled=busy||!correct||!$('op-pay-ack').checked;
@@ -225,12 +229,12 @@ async function load(){
   if(typeof db==='undefined'||!db)throw Error('Conexão financeira indisponível.');
   const {data:allowed,error:accessError}=await db.rpc('fluxo_caixa_autorizado');
   if(accessError||allowed!==true)throw Error('Acesso financeiro não autorizado.');
-  const [cp,extra,linked,bank,used,vendors,testBank,usedTestParcels,usedTestExcel,usedTestCards,paidImported,paidParts,paidExact,autoRefs,pixRefs]=await Promise.all([
+  const [cp,extra,linked,bank,used,vendors,testBank,usedTestParcels,usedTestExcel,usedTestCards,paidImported,paidParts,paidExact,autoRefs,pixRefs,homologations,correspondences,importLines,reviews,receipts]=await Promise.all([
    allRows(()=>db.from('fin_contas_pagar').select('id,fornecedor_nome,fornecedor_id,descricao,valor_referencia,vencimento,situacao,linha_origem_id').is('arquivado_em',null).order('vencimento',{ascending:true})),
    allRows(()=>db.from('fin_boletos_avulsos').select('id,fornecedor_nome,descricao,categoria,vencimento,valor_referencia,observacoes,criado_em').is('excluido_em',null).order('criado_em',{ascending:false})),
    allRows(()=>db.from('fin_baixas_operacionais').select('conta_pagar_id,boleto_avulso_id,movimento_id,valor_pago,data_pagamento,desconto,juros').order('criado_em',{ascending:false})),
    allRows(()=>db.from('fin_movimentos').select('id,descricao,valor,data_movimento,meio_pagamento,estado,origem')
-    .eq('tipo','saida').eq('estado','confirmado').eq('origem','fluxo_caixa_homologado')
+    .eq('tipo','saida').eq('estado','confirmado').in('origem',['fluxo_caixa_homologado','extrato_itau_homologado'])
     .order('data_movimento',{ascending:false})),
    allRows(()=>db.from('fin_vinculos_pagamento').select('movimento_id').order('id',{ascending:false})),
    allRows(()=>db.from('fin_fornecedores').select('id,nome,desconto_atual_pct,desconto_ate_vencimento').order('nome',{ascending:true})),
@@ -252,18 +256,27 @@ async function load(){
     .select('movimento_id').order('identificado_em',{ascending:false})),
    allRows(()=>db.from('fin_pix_debito_referencias')
     .select('movimento_id').not('movimento_id','is',null)
-    .order('migrado_em',{ascending:false}))
+    .order('migrado_em',{ascending:false})),
+   allRows(()=>db.from('fin_itau_homologacoes').select('linha_id,movimento_id').order('linha_id')),
+   allRows(()=>db.from('fin_conciliacao_confirmacoes').select('linha_id,movimento_homologado_id').eq('situacao','conferido').order('linha_id')),
+   allRows(()=>db.from('fin_teste_import_linhas').select('id,movimento_id').not('movimento_id','is',null).order('id')),
+   allRows(()=>db.from('fin_revisoes_faturas_historicas').select('movimento_fluxo_id,movimento_extrato_id').eq('situacao','em_revisao').order('id')),
+   allRows(()=>db.from('fin_recebimentos').select('movimento_id').order('id'))
   ]);
   accounts=cp;avulsos=extra;links=linked;importedLinks=paidImported;
+  const lineMap=new Map(importLines.map(x=>[x.id,x.movimento_id]));
+  const mirrors=[...homologations.map(x=>({official:x.movimento_id,test:lineMap.get(x.linha_id)})),...correspondences.map(x=>({official:x.movimento_homologado_id,test:lineMap.get(x.linha_id)}))].filter(x=>x.official&&x.test);
+  const mirroredTests=new Set(mirrors.map(x=>x.test));
   movements=[...bank.map(x=>({...x,source:'fluxo',ref:x.id,id:'fluxo:'+x.id})),
-   ...testBank.map(x=>({...x,source:'extrato',ref:x.id,id:'extrato:'+x.id}))];
+   ...testBank.filter(x=>!mirroredTests.has(x.id)).map(x=>({...x,source:'extrato',ref:x.id,id:'extrato:'+x.id}))];
   otherUsed=new Set([...used.map(x=>x.movimento_id),
    ...paidParts.map(x=>x.movimento_fluxo_id),...paidExact.map(x=>x.movimento_fluxo_id),
-   ...autoRefs.map(x=>x.movimento_id),...pixRefs.map(x=>x.movimento_id)].filter(Boolean));
+   ...autoRefs.map(x=>x.movimento_id),...pixRefs.map(x=>x.movimento_id),...reviews.map(x=>x.movimento_fluxo_id),...receipts.map(x=>x.movimento_id)].filter(Boolean));
   testUsed=new Set([...usedTestParcels,...usedTestExcel,...usedTestCards,...paidImported]
     .map(x=>x.movimento_id||x.movimento_teste_id)
     .concat([...paidParts.map(x=>x.movimento_extrato_id),
-     ...paidExact.map(x=>x.movimento_extrato_id)]).filter(Boolean));
+     ...paidExact.map(x=>x.movimento_extrato_id),...reviews.map(x=>x.movimento_extrato_id)]).filter(Boolean));
+  for(const mirror of mirrors)if(testUsed.has(mirror.test))otherUsed.add(mirror.official);
   suppliers=new Map(vendors.map(x=>[x.id,x]));
   updateManualList();
   const previously=$('op-pay-select')?.value||'';
@@ -294,6 +307,7 @@ function closeDialog(id){if($(id)?.open)$(id).close()}
 async function openPay(preselect){
  write('op-pay-error','');
  $('op-pay-ack').checked=false;
+ $('op-pay-search').value='';if($('op-pay-date-filter'))$('op-pay-date-filter').value='';
  openDialog('op-pay-dialog');
  try{
   await load();
@@ -456,34 +470,11 @@ async function confirmPay(e){
  const adjust=signedAmount($('op-pay-adjust').value);
  const reason=String($('op-pay-reason').value||'').trim();
  if(!doc||!payment||discount===null||fees===null||adjust===null)return;
- const adjusted=doc.tipo==='homologado'&&(adjust!==0||
-  (payment.source==='fluxo'&&dayGap(doc,payment)>3));
  busy=true;$('op-pay-confirm').disabled=true;
  try{
-  let response;
-  if(payment.source==='fluxo'){
-   response=adjusted?
-    await db.rpc('fin_baixa_operacional_ajustada',{
-     p_boleto:doc.id,p_movimento:payment.ref,p_desconto:discount/100,p_juros:fees/100,
-     p_ajuste:adjust/100,p_justificativa:reason
-    }):
-    await db.rpc('fin_baixa_operacional_vincular',{
-     p_tipo:doc.tipo,p_boleto:doc.id,p_movimento:payment.ref,p_desconto:discount/100,p_juros:fees/100
-    });
-  }else if(doc.tipo==='homologado'){
-   response=adjusted?
-    await db.rpc('fin_teste_conciliar_aberto_excel_ajustado',{
-     p_aberto:doc.linha_origem_id,p_movimento:payment.ref,p_desconto:discount/100,p_juros:fees/100,
-     p_ajuste:adjust/100,p_justificativa:reason
-    }):
-    await db.rpc('fin_teste_conciliar_aberto_excel',{
-     p_aberto:doc.linha_origem_id,p_movimento:payment.ref,p_desconto:discount/100,p_juros:fees/100
-    });
-  }else{
-   response=await db.rpc('fin_boleto_avulso_conciliar_extrato',{
-    p_boleto:doc.id,p_movimento:payment.ref,p_desconto:discount/100,p_juros:fees/100
-   });
-  }
+  const response=await db.rpc('fin_baixa_operacional_vincular_v2',{
+   p_tipo:doc.tipo,p_boleto:doc.id,p_origem:payment.source,p_movimento:payment.ref,p_desconto:discount/100,p_juros:fees/100,p_ajuste:doc.tipo==='homologado'?adjust/100:0,p_justificativa:reason
+  });
   if(response.error)throw response.error;
   if(!response.data||!response.data.vinculo_id)
    throw Error('O servidor não confirmou o vínculo com o pagamento real.');
@@ -524,9 +515,11 @@ function init(){
   button.addEventListener('click',()=>openPay().catch(e=>write('op-pay-error',String(e)))));
  document.querySelectorAll('[data-ops-new]').forEach(button=>button.addEventListener('click',openAdd));
  $('op-pay-select')?.addEventListener('change',()=>{
-  $('op-pay-ack').checked=false;$('op-pay-search').value='';updateBank()
+  $('op-pay-ack').checked=false;$('op-pay-search').value='';if($('op-pay-date-filter'))$('op-pay-date-filter').value='';updateBank()
  });
- $('op-pay-search')?.addEventListener('input',()=>updateBank({preserve:true}));
+ $('op-pay-search')?.addEventListener('input',()=>{$('op-pay-ack').checked=false;updateBank({preserve:true})});
+ $('op-pay-date-filter')?.addEventListener('change',()=>{$('op-pay-ack').checked=false;updateBank({preserve:true})});
+ $('op-pay-use-fees')?.addEventListener('click',()=>{const doc=chosen(),bank=movements.find(x=>x.id===$('op-pay-movement').value);if(!doc||!bank)return;const disc=validAmount($('op-pay-discount').value),adjust=doc.tipo==='homologado'?signedAmount($('op-pay-adjust').value):0;if(disc===null||adjust===null)return;const fee=cents(bank.valor)-cents(doc.valor)+disc-adjust;if(fee>0){$('op-pay-fees').value=(fee/100).toFixed(2);$('op-pay-ack').checked=false;recalc()}});
  $('op-pay-delete')?.addEventListener('click',()=>{
   const doc=chosen();
   if(doc?.tipo==='avulso')requestDelete(doc.id);
@@ -540,7 +533,7 @@ function init(){
  $('op-delete-dialog')?.addEventListener('close',()=>{deleteTarget=null;});
  $('op-pay-movement')?.addEventListener('change',()=>{$('op-pay-ack').checked=false;movementChanged()});
  ['op-pay-discount','op-pay-fees','op-pay-adjust','op-pay-reason']
-  .forEach(id=>$(id)?.addEventListener('input',recalc));
+  .forEach(id=>$(id)?.addEventListener('input',()=>{$('op-pay-ack').checked=false;recalc()}));
  $('op-pay-ack')?.addEventListener('change',recalc);
  $('op-pay-use-difference')?.addEventListener('click',()=>{
   const doc=chosen(),bank=movements.find(x=>x.id===$('op-pay-movement').value);
