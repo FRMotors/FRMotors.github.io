@@ -3,7 +3,11 @@
   'use strict';
 
   let ready=false;
-  let rows=[];
+  let rows=[],allRows=[],searchVersion=0,hasSearched=false,canTrack=false,trackingBusy=false;
+  const TRACK='lembretes_retorno_cliente';
+  const labels={pendente:'Pendente',contatado:'Contatado',agendado:'Agendado',dispensado:'Dispensado',retornou:'Retornou'};
+  const cycle=r=>String(r.cod_cliente)+':'+String(r.last_os_id);
+  let viewMode='inativos';
   const selected=new Map();
   let serviceLoaded=false;
   let serviceCatalog=[];
@@ -331,14 +335,19 @@
       }
       @media print{#inactiveClientsModal,.inactive-btn{display:none!important}}
     `;
+    style.textContent+=`
+      .cc-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:8px 18px}.cc-tabs .btn{min-height:40px;white-space:normal}
+      .cc-totals{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding:4px 18px 12px}.cc-stat{border:1px solid #dfe5e8;border-radius:9px;padding:8px;color:#51636b;font-size:11px}.cc-stat strong{display:block;font-size:19px;color:#17252d}.cc-row-actions{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin:8px 0 2px}.cc-row-actions .btn{font-size:11px;min-height:34px;padding:5px 8px}.cc-tag{border-radius:6px;background:#edf1f3;padding:5px 7px;font-weight:700;font-size:11px}.cc-tag.contatado,.cc-tag.agendado,.cc-tag.retornou{background:#e4f2e9;color:#17613d}.cc-tag.pendente{background:#fff1d1;color:#805000}
+      @media(max-width:600px){.cc-tabs,.cc-totals{padding-left:10px;padding-right:10px}.cc-totals{grid-template-columns:repeat(2,minmax(0,1fr))}}
+    `;
     document.head.appendChild(style);
 
     const btn=document.createElement('button');
     btn.id='inactiveClientsBtn';
     btn.className='btn history-btn internal inactive-btn';
     btn.type='button';
-    btn.textContent='Clientes inativos';
-    btn.title='Encontrar clientes que não retornam há alguns meses';
+    btn.textContent='Central de clientes';
+    btn.title='Relacionamento, clientes inativos e manutenção preventiva';
     maint.insertAdjacentElement('afterend',btn);
     const osLink=document.createElement('a');
     osLink.id='ordemServicoAtalho';
@@ -357,9 +366,11 @@
     modal.innerHTML=`
       <div class="modal-card inactive-modal-card">
         <div class="inactive-head">
-          <div><h3>Clientes inativos</h3><p>Encontre clientes sem retorno, filtre pela mão de obra e prepare contatos pelo WhatsApp.</p></div>
+          <div><h3>Central de clientes</h3><p>Relacionamento, retornos e manutenção preventiva em um só lugar.</p></div>
           <button class="btn" id="inactiveClose" type="button" aria-label="Fechar" title="Fechar" style="font-size:22px;line-height:1;min-width:44px;min-height:44px;flex-shrink:0">&times;</button>
         </div>
+        <div class="cc-tabs" role="group" aria-label="Central de clientes"><button type="button" class="btn primary" id="ccInactive">Inativos</button><button type="button" class="btn" id="ccPreventive">Preventiva</button><button type="button" class="btn" id="ccContacts">Contatos</button></div>
+        <div id="ccTotals" class="cc-totals" aria-live="polite"></div>
         <div class="inactive-filters">
           <div class="inactive-field"><label>Data-base</label><input id="inactiveDate" type="date"></div>
           <div class="inactive-field"><label>Última visita até</label><input id="inactiveMinDate" type="date"></div>
@@ -384,11 +395,12 @@
           <div class="inactive-sort-wrap">
             <label for="inactiveSort">Ordenar</label>
             <select id="inactiveSort">
-              <option value="inactive">Mais tempo sem retornar</option>
+              <option value="recent">Última visita mais recente</option><option value="inactive">Mais tempo sem retornar</option>
               <option value="az">Nome A-Z</option>
               <option value="za">Nome Z-A</option>
             </select>
           </div>
+          <div class="inactive-sort-wrap"><label for="ccStatus">Situação</label><select id="ccStatus"><option value="todos">Todas</option><option value="pendente">Pendentes</option><option value="contatado">Contatados</option><option value="agendado">Agendados</option><option value="dispensado">Dispensados</option><option value="retornou">Retornaram</option></select></div>
           <div class="inactive-select-group">
             <label class="inactive-select-all-box" for="inactiveSelectAllCheck">
               <input id="inactiveSelectAllCheck" type="checkbox">
@@ -431,14 +443,20 @@
       if(value)localStorage.setItem('frmotors-inactive-last-visit-until',value);
       else localStorage.removeItem('frmotors-inactive-last-visit-until');
     });
-    const savedSort=localStorage.getItem('frmotors-inactive-sort')||'inactive';
-    $('#inactiveSort').value=['inactive','az','za'].includes(savedSort)?savedSort:'inactive';
+    const savedSort=localStorage.getItem('frmotors-central-sort')||'recent';
+    $('#inactiveSort').value=['recent','inactive','az','za'].includes(savedSort)?savedSort:'recent';
     $('#inactiveSort').addEventListener('change',()=>{
-      localStorage.setItem('frmotors-inactive-sort',$('#inactiveSort').value);
+      localStorage.setItem('frmotors-central-sort',$('#inactiveSort').value);
       render();
     });
 
     btn.onclick=open;
+    $('#ccInactive').onclick=()=>switchMode('inativos');
+    $('#ccContacts').onclick=()=>switchMode('contatos');
+    $('#ccPreventive').onclick=()=>{if(trackingBusy)return;close();document.getElementById('preventiveBtn')?.click();};
+    $('#ccStatus').onchange=()=>applyStatus();
+    window.addEventListener('fr-central-return',()=>{if(state.user)open(true);});
+    db.auth.onAuthStateChange(event=>{if(event==='SIGNED_OUT'){searchVersion++;rows=[];allRows=[];selected.clear();hasSearched=false;canTrack=false;close();$('#inactiveResults').replaceChildren();$('#ccTotals').replaceChildren();}});
     $('#inactiveClose').onclick=close;
     $('#inactiveSearchBtn').onclick=search;
     $('#inactiveSearch').addEventListener('keydown',e=>{if(e.key==='Enter')search()});
@@ -507,13 +525,14 @@
     return true;
   }
 
-  function open(){
-    if(!ensure())return;
+  function open(preserve=false){
+    if(!state.user||!ensure())return;
     document.body.classList.add('inactive-modal-open');
     const modal=$('#inactiveClientsModal');
     modal.classList.add('show');
     modal.scrollTop=0;
     loadServices();
+    if(!hasSearched&&!preserve)search();
   }
   function close(){
     hideServiceMenu();
@@ -592,8 +611,42 @@
     }catch(e){console.warn('Catálogo de serviços',e)}
   }
 
+  function switchMode(mode){
+    viewMode=mode;$('#ccInactive').classList.toggle('primary',mode==='inativos');$('#ccContacts').classList.toggle('primary',mode==='contatos');
+    $('#ccStatus').value='todos';applyStatus();
+  }
+  function applyStatus(){
+    const f=$('#ccStatus').value;
+    rows=allRows.filter(r=>(viewMode==='inativos'?r.ccStatus!=='retornou':r.ccStatus!=='pendente')&&(f==='todos'||r.ccStatus===f));
+    selected.clear();render();updateSelection();
+    const stats=[['Inativos',allRows.filter(r=>r.ccStatus!=='retornou').length],['Pendentes',allRows.filter(r=>r.ccStatus==='pendente').length],['Contatados / agendados',allRows.filter(r=>['contatado','agendado'].includes(r.ccStatus)).length],['Retornaram',allRows.filter(r=>r.ccStatus==='retornou').length]];
+    $('#ccTotals').innerHTML=stats.map(([t,v])=>'<div class="cc-stat"><strong>'+v+'</strong>'+esc(t)+'</div>').join('');
+    $('#inactiveSummary').textContent=rows.length+' cliente(s) nesta seleção'+(!canTrack?' · acompanhamento compartilhado indisponível para esta conta':'');
+  }
+  async function pages(table,select,order){
+    let out=[],start=0;for(;;){const {data,error}=await db.from(table).select(select).order(order).range(start,start+499);if(error)throw error;out.push(...data);if(data.length<500)return out;start+=data.length;}
+  }
+  async function track(r,status){
+    if(trackingBusy||!canTrack||!state.user||!r.last_os_id)return;
+    const user=state.user.id,version=searchVersion;trackingBusy=true;
+    const controls=$('#inactiveResults').querySelectorAll('[data-cc-action]');controls.forEach(b=>b.disabled=true);
+    try{
+      let result=await db.from(TRACK).insert({cod_cliente:r.cod_cliente,ultima_os:r.last_os_id,situacao:status});
+      if(result.error?.code==='23505'){
+        let request=db.from(TRACK).update({situacao:status}).eq('cod_cliente',r.cod_cliente).eq('ultima_os',r.last_os_id);
+        if(r.ccUpdated)request=request.eq('atualizado_em',r.ccUpdated);
+        else {await search();$('#inactiveSummary').textContent='Outro funcionário já atualizou o cliente. Confira a situação antes de alterar.';return;}
+        result=await request.select('cod_cliente').maybeSingle();
+        if(!result.error&&!result.data){await search();$('#inactiveSummary').textContent='Registro atualizado por outro funcionário. Confira a nova situação.';return;}
+      }
+      if(result.error)throw result.error;
+      if(state.user?.id===user&&version===searchVersion){await search();$('#inactiveSummary').textContent='Situação registrada: '+labels[status]+'.';}
+    }catch(e){$('#inactiveSummary').textContent='Não foi possível registrar a situação. Confira a conexão.';}
+    finally{trackingBusy=false;$('#inactiveResults').querySelectorAll('[data-cc-action]').forEach(b=>b.disabled=false);}
+  }
   async function search(){
     const summary=$('#inactiveSummary'),box=$('#inactiveResults');
+    const version=++searchVersion,user=state.user?.id;if(!user)return;
     const date=$('#inactiveDate').value;
     const months=Math.max(1,Number($('#inactiveMonths').value)||6);
     const minDate=$('#inactiveMinDate').value||null;
@@ -616,13 +669,19 @@
       if(error)throw error;
       // Cada nova pesquisa começa com uma seleção limpa.
       // Evita somar clientes de filtros/pesquisas anteriores ao contador atual.
-      selected.clear();
-      rows=data||[];
-      summary.textContent=rows.length+' cliente'+(rows.length===1?'':'s')+' encontrado'+(rows.length===1?'':'s')+
-        (minDate?' · última visita até '+new Date(minDate+'T00:00:00').toLocaleDateString('pt-BR'):'')+
-        (services.length?' · serviços: '+services.join(' + '):'');
-      render();
+      const perm=await db.rpc('fluxo_caixa_autorizado');
+      let tracking=[],eligible=null;
+      const permitted=perm.data===true&&!perm.error;
+      if(permitted)tracking=await pages(TRACK,'cod_cliente,ultima_os,situacao,atualizado_em','cod_cliente');
+      const today=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+      if(months===6&&date===today)eligible=new Set((await pages('lembretes_retorno_seis_meses','cod_cliente,ultima_os','cod_cliente')).map(t=>String(t.cod_cliente)+':'+String(t.ultima_os)));
+      if(version!==searchVersion||state.user?.id!==user)return;
+      canTrack=permitted;
+      const map=new Map(tracking.map(t=>[String(t.cod_cliente)+':'+String(t.ultima_os),t]));
+      allRows=(data||[]).filter(r=>!eligible||eligible.has(cycle(r))).map(r=>{const t=map.get(cycle(r));return {...r,ccStatus:t?.situacao||'pendente',ccUpdated:t?.atualizado_em||null};});
+      hasSearched=true;applyStatus();
     }catch(e){
+      if(version!==searchVersion)return;
       console.error(e);
       summary.textContent='Erro na consulta.';
       box.innerHTML='<div class="inactive-empty">Não foi possível consultar os clientes inativos.</div>';
@@ -633,7 +692,7 @@
     const box=$('#inactiveResults');
     if(!rows.length){box.innerHTML='<div class="inactive-empty">Nenhum cliente encontrado com esses filtros.</div>';return}
 
-    const mode=$('#inactiveSort')?.value||'inactive';
+    const mode=$('#inactiveSort')?.value||'recent';
     const collator=new Intl.Collator('pt-BR',{sensitivity:'base',numeric:true});
     const displayRows=[...rows];
 
@@ -645,7 +704,7 @@
       displayRows.sort((a,b)=>{
         const da=new Date(a.last_visit||0).getTime();
         const dbb=new Date(b.last_visit||0).getTime();
-        return da-dbb || collator.compare(String(a.cliente||''),String(b.cliente||''));
+        return (mode==='recent'?dbb-da:da-dbb) || collator.compare(String(a.cliente||''),String(b.cliente||''));
       });
     }
 
@@ -670,6 +729,7 @@
           '<div class="inactive-sub">Última O.S. '+esc(r.last_os_id)+' · '+esc(dmy(r.last_visit))+' · '+esc(r.placa||'sem placa')+' · '+esc(r.veiculo||'veículo não informado')+'</div>'+
           '<div class="inactive-chips"><span class="inactive-chip">'+esc(r.os_count)+' O.S.</span><span class="inactive-chip">KM '+esc(r.km??'—')+'</span><span class="inactive-chip">'+esc(r.matching_service_count)+' serviço(s) no histórico</span></div>'+
           '<div class="inactive-contact"><div>Celular: <strong>'+esc(r.celular||'—')+'</strong> · Telefone: <strong>'+esc(r.telefone||'—')+'</strong></div><div>E-mail: <strong>'+esc(r.email||'—')+'</strong>'+(r.cidade?' · '+esc(r.cidade)+(r.uf?'/'+esc(r.uf):''):'')+'</div></div>'+
+          '<div class="cc-row-actions"><span class="cc-tag '+esc(r.ccStatus)+'">'+esc(labels[r.ccStatus]||'Pendente')+'</span>'+ (canTrack? (r.ccStatus==='pendente'?'<button class="btn" type="button" data-cc-action="contatado">Registrar contato</button>':'<button class="btn" type="button" data-cc-action="pendente">Reabrir</button>')+(r.ccStatus!=='agendado'?'<button class="btn" type="button" data-cc-action="agendado">Agendado</button>':'')+(r.ccStatus!=='dispensado'?'<button class="btn" type="button" data-cc-action="dispensado">Dispensar</button>':''):'')+'</div>'+
           '<details class="inactive-services"><summary>Ver serviços já efetuados</summary><div class="inactive-services-list">'+serviceHtml+'</div></details>'+
         '</div>'+
         '<div class="inactive-age"><strong>'+esc(r.months_inactive)+'</strong><span>meses sem retorno</span></div>'+
@@ -679,6 +739,7 @@
     box.querySelectorAll('.inactive-card').forEach(card=>{
       const id=card.dataset.client;
       const input=card.querySelector('.inactive-check');
+      card.querySelectorAll('[data-cc-action]').forEach(b=>b.onclick=()=>{const r=rows.find(x=>String(x.cod_cliente)===id);if(r&& (b.dataset.ccAction!=='dispensado'||confirm('Dispensar este lembrete neste ciclo?')))track(r,b.dataset.ccAction);});
       input.onchange=()=>{
         const r=rows.find(x=>String(x.cod_cliente)===id);
         if(input.checked&&r)selected.set(id,r);else selected.delete(id);
@@ -932,7 +993,7 @@
     $('#inactiveWaPanel').classList.add('show');
     refreshWhatsappPreview();
     const next=[...selected.values()].filter(x=>bestPhone(x))[0];
-    $('#inactiveWaStatus').textContent='Conversa aberta para '+(r.cliente||phone)+
+    $('#inactiveWaStatus').textContent='Conversa aberta para '+(r.cliente||phone)+' · registre o contato após enviar a mensagem'+
       (next?' · Próximo: '+(next.cliente||bestPhone(next))+'.':' · Fila concluída.');
   }
 
