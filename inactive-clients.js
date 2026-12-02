@@ -3,7 +3,7 @@
   'use strict';
 
   let ready=false;
-  let rows=[],allRows=[],searchVersion=0,hasSearched=false,canTrack=false,trackingBusy=false;
+  let rows=[],allRows=[],contactRows=[],searchVersion=0,hasSearched=false,canTrack=false,trackingBusy=false;
   const TRACK='lembretes_retorno_cliente';
   const labels={pendente:'Pendente',contatado:'Contatado',agendado:'Agendado',dispensado:'Dispensado',retornou:'Retornou'};
   const cycle=r=>String(r.cod_cliente)+':'+String(r.last_os_id);
@@ -450,13 +450,13 @@
       render();
     });
 
-    btn.onclick=open;
+    btn.onclick=()=>open(false);
     $('#ccInactive').onclick=()=>switchMode('inativos');
     $('#ccContacts').onclick=()=>switchMode('contatos');
     $('#ccPreventive').onclick=()=>{if(trackingBusy)return;close();document.getElementById('preventiveBtn')?.click();};
     $('#ccStatus').onchange=()=>applyStatus();
     window.addEventListener('fr-central-return',()=>{if(state.user)open(true);});
-    db.auth.onAuthStateChange(event=>{if(event==='SIGNED_OUT'){searchVersion++;rows=[];allRows=[];selected.clear();hasSearched=false;canTrack=false;close();$('#inactiveResults').replaceChildren();$('#ccTotals').replaceChildren();}});
+    db.auth.onAuthStateChange(event=>{if(event==='SIGNED_OUT'){searchVersion++;rows=[];allRows=[];contactRows=[];selected.clear();hasSearched=false;canTrack=false;close();$('#inactiveResults').replaceChildren();$('#ccTotals').replaceChildren();}});
     $('#inactiveClose').onclick=close;
     $('#inactiveSearchBtn').onclick=search;
     $('#inactiveSearch').addEventListener('keydown',e=>{if(e.key==='Enter')search()});
@@ -473,7 +473,7 @@
       if(menu.classList.contains('show'))hideServiceMenu();
       else showServiceMenu(true);
     });
-    $('#inactiveSelectAll').onclick=()=>{rows.forEach(r=>selected.set(String(r.cod_cliente),r));render();updateSelection()};
+    $('#inactiveSelectAll').onclick=()=>{rows.forEach(r=>selected.set(cycle(r),r));render();updateSelection()};
     $('#inactiveSelectAllCheck').addEventListener('change',e=>{
       const scope=$('#inactiveSelectScope')?.value||'all';
       const inScope=r=>scope==='with-mobile'
@@ -484,17 +484,17 @@
 
       if(e.target.checked){
         // A seleção por grupo é exclusiva: evita misturar o grupo anterior no PDF.
-        rows.forEach(r=>selected.delete(String(r.cod_cliente)));
-        rows.filter(inScope).forEach(r=>selected.set(String(r.cod_cliente),r));
+        rows.forEach(r=>selected.delete(cycle(r)));
+        rows.filter(inScope).forEach(r=>selected.set(cycle(r),r));
       }else{
-        rows.filter(inScope).forEach(r=>selected.delete(String(r.cod_cliente)));
+        rows.filter(inScope).forEach(r=>selected.delete(cycle(r)));
       }
       render();
       updateSelection();
     });
     $('#inactiveSelectScope').addEventListener('change',()=>{
       // Trocar o grupo limpa a seleção exibida para o próximo clique ser inequívoco.
-      rows.forEach(r=>selected.delete(String(r.cod_cliente)));
+      rows.forEach(r=>selected.delete(cycle(r)));
       const check=$('#inactiveSelectAllCheck');
       if(check){check.checked=false;check.indeterminate=false;}
       render();
@@ -532,7 +532,7 @@
     modal.classList.add('show');
     modal.scrollTop=0;
     loadServices();
-    if(!hasSearched&&!preserve)search();
+    if(!preserve)search();
   }
   function close(){
     hideServiceMenu();
@@ -617,14 +617,14 @@
   }
   function applyStatus(){
     const f=$('#ccStatus').value;
-    rows=allRows.filter(r=>(viewMode==='inativos'?r.ccStatus!=='retornou':r.ccStatus!=='pendente')&&(f==='todos'||r.ccStatus===f));
+    rows=(viewMode==='inativos'?allRows:contactRows).filter(r=>(viewMode==='inativos'?r.ccStatus!=='retornou':r.ccStatus!=='pendente')&&(f==='todos'||r.ccStatus===f));
     selected.clear();render();updateSelection();
-    const stats=[['Inativos',allRows.filter(r=>r.ccStatus!=='retornou').length],['Pendentes',allRows.filter(r=>r.ccStatus==='pendente').length],['Contatados / agendados',allRows.filter(r=>['contatado','agendado'].includes(r.ccStatus)).length],['Retornaram',allRows.filter(r=>r.ccStatus==='retornou').length]];
+    const stats=[['Inativos',allRows.filter(r=>r.ccStatus!=='retornou').length],['Pendentes',allRows.filter(r=>r.ccStatus==='pendente').length],['Contatados / agendados',contactRows.filter(r=>['contatado','agendado'].includes(r.ccStatus)).length],['Retornaram',contactRows.filter(r=>r.ccStatus==='retornou').length]];
     $('#ccTotals').innerHTML=stats.map(([t,v])=>'<div class="cc-stat"><strong>'+v+'</strong>'+esc(t)+'</div>').join('');
     $('#inactiveSummary').textContent=rows.length+' cliente(s) nesta seleção'+(!canTrack?' · acompanhamento compartilhado indisponível para esta conta':'');
   }
   async function pages(table,select,order){
-    let out=[],start=0;for(;;){const {data,error}=await db.from(table).select(select).order(order).range(start,start+499);if(error)throw error;out.push(...data);if(data.length<500)return out;start+=data.length;}
+    let out=[],start=0;for(;;){let q=db.from(table).select(select).order(order);if(table===TRACK)q=q.order('ultima_os');if(table==='central_clientes_contatos')q=q.order('last_os_id');const {data,error}=await q.range(start,start+499);if(error)throw error;out.push(...data);if(data.length<500)return out;start+=data.length;}
   }
   async function track(r,status){
     if(trackingBusy||!canTrack||!state.user||!r.last_os_id)return;
@@ -670,15 +670,17 @@
       // Cada nova pesquisa começa com uma seleção limpa.
       // Evita somar clientes de filtros/pesquisas anteriores ao contador atual.
       const perm=await db.rpc('fluxo_caixa_autorizado');
-      let tracking=[],eligible=null;
+      let tracking=[],history=[],eligible=null;
       const permitted=perm.data===true&&!perm.error;
-      if(permitted)tracking=await pages(TRACK,'cod_cliente,ultima_os,situacao,atualizado_em','cod_cliente');
+      if(permitted){tracking=await pages(TRACK,'cod_cliente,ultima_os,situacao,atualizado_em','cod_cliente');history=await pages('central_clientes_contatos','*','cod_cliente');}
       const today=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
       if(months===6&&date===today)eligible=new Set((await pages('lembretes_retorno_seis_meses','cod_cliente,ultima_os','cod_cliente')).map(t=>String(t.cod_cliente)+':'+String(t.ultima_os)));
       if(version!==searchVersion||state.user?.id!==user)return;
       canTrack=permitted;
       const map=new Map(tracking.map(t=>[String(t.cod_cliente)+':'+String(t.ultima_os),t]));
       allRows=(data||[]).filter(r=>!eligible||eligible.has(cycle(r))).map(r=>{const t=map.get(cycle(r));return {...r,ccStatus:t?.situacao||'pendente',ccUpdated:t?.atualizado_em||null};});
+      const activeByCycle=new Map(allRows.map(r=>[cycle(r),r]));
+      contactRows=history.map(h=>({...h,...(activeByCycle.get(cycle(h))||{}),ccStatus:h.retornou?'retornou':h.situacao,ccUpdated:h.atualizado_em}));
       hasSearched=true;applyStatus();
     }catch(e){
       if(version!==searchVersion)return;
@@ -710,7 +712,7 @@
 
     let lastLetter='';
     box.innerHTML=displayRows.map(r=>{
-      const id=String(r.cod_cliente),checked=selected.has(id);
+      const id=cycle(r),checked=selected.has(id);
       const services=Array.isArray(r.recent_services)?r.recent_services:[];
       const serviceHtml=services.length?services.map(s=>'<div class="inactive-service"><strong>'+esc(s.descricao||'Serviço')+'</strong> · O.S. '+esc(s.os)+' · '+esc(dmy(s.data))+'</div>').join(''):'<div class="inactive-service">Nenhuma mão de obra encontrada no recorte.</div>';
       const name=String(r.cliente||'Cliente sem nome').trim();
@@ -727,9 +729,9 @@
         '<div>'+
           '<div class="inactive-title">'+esc(name)+'</div>'+
           '<div class="inactive-sub">Última O.S. '+esc(r.last_os_id)+' · '+esc(dmy(r.last_visit))+' · '+esc(r.placa||'sem placa')+' · '+esc(r.veiculo||'veículo não informado')+'</div>'+
-          '<div class="inactive-chips"><span class="inactive-chip">'+esc(r.os_count)+' O.S.</span><span class="inactive-chip">KM '+esc(r.km??'—')+'</span><span class="inactive-chip">'+esc(r.matching_service_count)+' serviço(s) no histórico</span></div>'+
+          '<div class="inactive-chips"><span class="inactive-chip">'+esc(r.os_count??'—')+' O.S.</span><span class="inactive-chip">KM '+esc(r.km??'—')+'</span><span class="inactive-chip">'+esc(r.matching_service_count??'—')+' serviço(s) no histórico</span></div>'+
           '<div class="inactive-contact"><div>Celular: <strong>'+esc(r.celular||'—')+'</strong> · Telefone: <strong>'+esc(r.telefone||'—')+'</strong></div><div>E-mail: <strong>'+esc(r.email||'—')+'</strong>'+(r.cidade?' · '+esc(r.cidade)+(r.uf?'/'+esc(r.uf):''):'')+'</div></div>'+
-          '<div class="cc-row-actions"><span class="cc-tag '+esc(r.ccStatus)+'">'+esc(labels[r.ccStatus]||'Pendente')+'</span>'+ (canTrack? (r.ccStatus==='pendente'?'<button class="btn" type="button" data-cc-action="contatado">Registrar contato</button>':'<button class="btn" type="button" data-cc-action="pendente">Reabrir</button>')+(r.ccStatus!=='agendado'?'<button class="btn" type="button" data-cc-action="agendado">Agendado</button>':'')+(r.ccStatus!=='dispensado'?'<button class="btn" type="button" data-cc-action="dispensado">Dispensar</button>':''):'')+'</div>'+
+          '<div class="cc-row-actions"><span class="cc-tag '+esc(r.ccStatus)+'">'+esc(labels[r.ccStatus]||'Pendente')+'</span>'+ (canTrack&&r.ccStatus!=='retornou'? (r.ccStatus==='pendente'?'<button class="btn" type="button" data-cc-action="contatado">Registrar contato</button>':'<button class="btn" type="button" data-cc-action="pendente">Reabrir</button>')+(r.ccStatus!=='agendado'?'<button class="btn" type="button" data-cc-action="agendado">Agendado</button>':'')+(r.ccStatus!=='dispensado'?'<button class="btn" type="button" data-cc-action="dispensado">Dispensar</button>':''):'')+'</div>'+
           '<details class="inactive-services"><summary>Ver serviços já efetuados</summary><div class="inactive-services-list">'+serviceHtml+'</div></details>'+
         '</div>'+
         '<div class="inactive-age"><strong>'+esc(r.months_inactive)+'</strong><span>meses sem retorno</span></div>'+
@@ -739,9 +741,9 @@
     box.querySelectorAll('.inactive-card').forEach(card=>{
       const id=card.dataset.client;
       const input=card.querySelector('.inactive-check');
-      card.querySelectorAll('[data-cc-action]').forEach(b=>b.onclick=()=>{const r=rows.find(x=>String(x.cod_cliente)===id);if(r&& (b.dataset.ccAction!=='dispensado'||confirm('Dispensar este lembrete neste ciclo?')))track(r,b.dataset.ccAction);});
+      card.querySelectorAll('[data-cc-action]').forEach(b=>b.onclick=()=>{const r=rows.find(x=>cycle(x)===id);if(r&& (b.dataset.ccAction!=='dispensado'||confirm('Dispensar este lembrete neste ciclo?')))track(r,b.dataset.ccAction);});
       input.onchange=()=>{
-        const r=rows.find(x=>String(x.cod_cliente)===id);
+        const r=rows.find(x=>cycle(x)===id);
         if(input.checked&&r)selected.set(id,r);else selected.delete(id);
         card.classList.toggle('selected',input.checked);
         updateSelection();
@@ -769,7 +771,7 @@
         : scope==='without-mobile'
           ? !hasNumber(r)
           : true);
-      const selectedInScope=scopedRows.filter(r=>selected.has(String(r.cod_cliente))).length;
+      const selectedInScope=scopedRows.filter(r=>selected.has(cycle(r))).length;
       allCheck.checked=scopedRows.length>0&&selectedInScope===scopedRows.length;
       allCheck.indeterminate=selectedInScope>0&&selectedInScope<scopedRows.length;
       allCheck.disabled=scopedRows.length===0;
@@ -988,7 +990,7 @@
     if(!pending.length){$('#inactiveWaStatus').textContent='Nenhum contato selecionado disponível.';return}
     const r=pending[0],phone=bestPhone(r),message=buildMessage(r);
     window.open('https://wa.me/'+encodeURIComponent(phone)+'?text='+encodeURIComponent(message),'_blank','noopener');
-    selected.delete(String(r.cod_cliente));
+    selected.delete(cycle(r));
     render();
     $('#inactiveWaPanel').classList.add('show');
     refreshWhatsappPreview();
