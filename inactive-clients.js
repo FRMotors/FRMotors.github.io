@@ -358,7 +358,7 @@
       <div class="modal-card inactive-modal-card">
         <div class="inactive-head">
           <div><h3>Clientes inativos</h3><p>Encontre clientes sem retorno, filtre pela mão de obra e prepare contatos pelo WhatsApp.</p></div>
-          <button class="btn" id="inactiveClose" type="button">Fechar</button>
+          <button class="btn" id="inactiveClose" type="button" aria-label="Fechar" title="Fechar" style="font-size:22px;line-height:1;min-width:44px;min-height:44px;flex-shrink:0">&times;</button>
         </div>
         <div class="inactive-filters">
           <div class="inactive-field"><label>Data-base</label><input id="inactiveDate" type="date"></div>
@@ -503,10 +503,6 @@
       $('#inactiveWaStatus').textContent='Mensagem padrão restaurada.';
     };
     $('#inactiveOpenNext').onclick=openNext;
-    modal.addEventListener('click',e=>{
-      if(e.target===modal)close();
-    });
-    document.addEventListener('keydown',e=>{if(e.key==='Escape'&&modal.classList.contains('show'))close()});
     ready=true;
     return true;
   }
