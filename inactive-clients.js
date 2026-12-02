@@ -7,7 +7,7 @@
   const TRACK='lembretes_retorno_cliente';
   const labels={pendente:'Pendente',contatado:'Contatado',agendado:'Agendado',dispensado:'Dispensado',retornou:'Retornou'};
   const cycle=r=>String(r.cod_cliente)+':'+String(r.last_os_id);
-  let viewMode='inativos';
+  let viewMode='inativos',appliedPhoneFilters='';
   const selected=new Map();
   let serviceLoaded=false;
   let serviceCatalog=[];
@@ -490,6 +490,7 @@
     $('#ccPhoneCopy').onclick=async()=>{
       const field=$('#ccPhoneText'),value=field.value;
       if(!state.user||!value||$('#ccPhoneCopy').disabled)return;
+      if(appliedPhoneFilters!==phoneFilterKey()){invalidatePhones('Filtros alterados. Atualize a lista antes de copiar.');return;}
       try{await navigator.clipboard.writeText(value);$('#ccPhoneCount').textContent='Lista copiada: '+value.split('\n').length+' número(s).';}
       catch(_){field.focus();field.select();$('#ccPhoneCount').textContent='Selecione e copie os números manualmente.';}
     };
@@ -597,7 +598,7 @@
       '<button type="button" data-remove-service="'+index+'" aria-label="Remover '+esc(service)+'">×</button></span>'
     ).join('');
     box.querySelectorAll('[data-remove-service]').forEach(btn=>btn.addEventListener('click',()=>{
-      selectedServices.splice(Number(btn.dataset.removeService),1);
+      selectedServices.splice(Number(btn.dataset.removeService),1);invalidatePhones('Filtros alterados. Atualize a lista.');
       renderServiceTags();
       if($('#inactiveServiceMenu')?.classList.contains('show'))showServiceMenu(false);
     }));
@@ -609,6 +610,7 @@
     const idx=selectedServices.findIndex(x=>x.toLocaleLowerCase('pt-BR')===value.toLocaleLowerCase('pt-BR'));
     if(idx>=0)selectedServices.splice(idx,1);
     else selectedServices.push(value);
+    invalidatePhones('Filtros alterados. Atualize a lista.');
     $('#inactiveService').value='';
     renderServiceTags();
   }
@@ -652,8 +654,9 @@
     }catch(e){console.warn('Catálogo de serviços',e)}
   }
 
+  function phoneFilterKey(){return JSON.stringify(['inactiveDate','inactiveMinDate','inactiveMonths','inactiveService','inactiveSearch'].map(id=>$('#'+id).value).concat([...selectedServices]));}
   function invalidatePhones(message){$('#ccPhoneText').value='';$('#ccPhoneCount').textContent=message;$('#ccPhoneCopy').disabled=true;}
-  function refreshPhones(records){if($('#ccPhonePanel').hidden)return;const result=collectFilteredPhones(records);$('#ccPhoneText').value=result.numbers.join('\n');$('#ccPhoneCount').textContent=result.numbers.length+' número(s) único(s) · '+result.withPhone+' registro(s) com telefone válido · '+result.withoutPhone+' sem telefone válido. Um número por linha.';$('#ccPhoneCopy').disabled=!result.numbers.length;}
+  function refreshPhones(records){if($('#ccPhonePanel').hidden)return;if(appliedPhoneFilters!==phoneFilterKey()){invalidatePhones('Filtros alterados. Clique em Pesquisar ou Lista de telefones para atualizar.');return;}const result=collectFilteredPhones(records);$('#ccPhoneText').value=result.numbers.join('\n');$('#ccPhoneCount').textContent=result.numbers.length+' número(s) único(s) · '+result.withPhone+' registro(s) com telefone válido · '+result.withoutPhone+' sem telefone válido. Um número por linha.';$('#ccPhoneCopy').disabled=!result.numbers.length;}
   function switchMode(mode){
     viewMode=mode;$('#ccInactive').classList.toggle('primary',mode==='inativos');$('#ccContacts').classList.toggle('primary',mode==='contatos');
     $('#ccStatus').value=mode==='inativos'?'pendente':'todos';applyStatus();
@@ -690,7 +693,7 @@
   }
   async function search(){
     const summary=$('#inactiveSummary'),box=$('#inactiveResults');
-    const version=++searchVersion,user=state.user?.id;if(!user)return;
+    const version=++searchVersion,user=state.user?.id;if(!user)return;const requestedPhoneFilters=phoneFilterKey();
     const date=$('#inactiveDate').value;
     const months=Math.max(1,Number($('#inactiveMonths').value)||6);
     const minDate=$('#inactiveMinDate').value||null;
@@ -738,7 +741,7 @@
       if(version!==searchVersion||state.user?.id!==user)return;
       const cutoff=monthsBefore(date||today,months);
       contactRows=history.filter(h=>{const visit=String(h.last_visit||'').slice(0,10);return !!visit&&visit<=cutoff&&(!minDate||visit<=minDate)&&(!serviceClients||serviceClients.has(String(h.cod_cliente)));}).map(h=>({...h,...(activeByCycle.get(cycle(h))||{}),ccStatus:h.retornou?'retornou':h.situacao,ccUpdated:h.atualizado_em}));
-      hasSearched=true;applyStatus();
+      appliedPhoneFilters=requestedPhoneFilters;hasSearched=true;applyStatus();
     }catch(e){
       if(version!==searchVersion)return;
       console.error(e);
