@@ -35,12 +35,13 @@
   function listPhone(v){
     let p=String(v??'').replace(/\D/g,'');
     if(p.length===10||p.length===11)p='55'+p;
-    return /^55[1-9][0-9]{9,10}$/.test(p)?'+'+p:'';
+    if(/^55[1-9][0-9]{9,10}$/.test(p))return '+'+p;
+    return /^[1-9][0-9]{7,8}$/.test(p)?p:'';
   }
   function collectFilteredPhones(records){
     const phones=new Set();let withPhone=0;
     for(const r of records){const found=[listPhone(r.celular),listPhone(r.telefone)].filter(Boolean);if(found.length)withPhone++;found.forEach(p=>phones.add(p));}
-    return {numbers:[...phones],withPhone,withoutPhone:records.length-withPhone};
+    const numbers=[...phones];return {numbers,complete:numbers.filter(p=>p.startsWith('+')),local:numbers.filter(p=>!p.startsWith('+')),withPhone,withoutPhone:records.length-withPhone};
   }
   function monthsBefore(iso,months){
     const [y,m,d]=iso.split('-').map(Number);
@@ -442,6 +443,7 @@
           <p id="ccPhoneCount" role="status" aria-live="polite"></p>
           <textarea id="ccPhoneText" readonly aria-label="Números de telefone, um por linha" rows="8"></textarea>
           <button type="button" class="btn primary" id="ccPhoneCopy">Copiar lista</button>
+          <button type="button" class="btn" id="ccPhoneCopyComplete">Copiar só com DDD</button>
           <button type="button" class="btn" id="ccPhoneHide">Ocultar lista</button>
         </section>
         <div class="inactive-wa-panel" id="inactiveWaPanel">
@@ -483,7 +485,7 @@
     $('#ccPhoneListBtn').onclick=async()=>{
       if(!state.user)return;
       $('#ccPhonePanel').hidden=false;
-      await search();
+      if(hasSearched&&appliedPhoneFilters===phoneFilterKey())render();else await search();
       if(state.user&&!$('#ccPhonePanel').hidden)$('#ccPhonePanel').scrollIntoView({block:'nearest',behavior:'smooth'});
     };
     $('#ccPhoneHide').onclick=()=>{$('#ccPhonePanel').hidden=true;$('#ccPhoneText').value='';};
@@ -493,6 +495,12 @@
       if(appliedPhoneFilters!==phoneFilterKey()){invalidatePhones('Filtros alterados. Atualize a lista antes de copiar.');return;}
       try{await navigator.clipboard.writeText(value);$('#ccPhoneCount').textContent='Lista copiada: '+value.split('\n').length+' número(s).';}
       catch(_){field.focus();field.select();$('#ccPhoneCount').textContent='Selecione e copie os números manualmente.';}
+    };
+    $('#ccPhoneCopyComplete').onclick=async()=>{
+      if(!state.user||$('#ccPhoneCopyComplete').disabled||appliedPhoneFilters!==phoneFilterKey())return;
+      const value=$('#ccPhoneText').value.split('\n').filter(p=>p.startsWith('+')).join('\n');if(!value)return;
+      try{await navigator.clipboard.writeText(value);$('#ccPhoneCount').textContent='Copiados '+value.split('\n').length+' números com DDD.';}
+      catch(_){$('#ccPhoneText').focus();$('#ccPhoneText').setSelectionRange(0,value.length);$('#ccPhoneCount').textContent='Números com DDD selecionados; copie manualmente.';}
     };
     for(const id of ['inactiveDate','inactiveMinDate','inactiveMonths','inactiveService','inactiveSearch']){
       $('#'+id).addEventListener('input',()=>invalidatePhones('Filtros alterados. Clique em Pesquisar ou Lista de telefones para atualizar.'));
@@ -655,8 +663,8 @@
   }
 
   function phoneFilterKey(){return JSON.stringify(['inactiveDate','inactiveMinDate','inactiveMonths','inactiveService','inactiveSearch'].map(id=>$('#'+id).value).concat([...selectedServices]));}
-  function invalidatePhones(message){$('#ccPhoneText').value='';$('#ccPhoneCount').textContent=message;$('#ccPhoneCopy').disabled=true;}
-  function refreshPhones(records){if($('#ccPhonePanel').hidden)return;if(appliedPhoneFilters!==phoneFilterKey()){invalidatePhones('Filtros alterados. Clique em Pesquisar ou Lista de telefones para atualizar.');return;}const result=collectFilteredPhones(records);$('#ccPhoneText').value=result.numbers.join('\n');$('#ccPhoneCount').textContent=result.numbers.length+' número(s) único(s) · '+result.withPhone+' registro(s) com telefone válido · '+result.withoutPhone+' sem telefone válido. Um número por linha.';$('#ccPhoneCopy').disabled=!result.numbers.length;}
+  function invalidatePhones(message){$('#ccPhoneText').value='';$('#ccPhoneCount').textContent=message;$('#ccPhoneCopy').disabled=true;$('#ccPhoneCopyComplete').disabled=true;}
+  function refreshPhones(records){if($('#ccPhonePanel').hidden)return;if(appliedPhoneFilters!==phoneFilterKey()){invalidatePhones('Filtros alterados. Clique em Pesquisar ou Lista de telefones para atualizar.');return;}const result=collectFilteredPhones(records);$('#ccPhoneText').value=[...result.complete,...result.local].join('\n');$('#ccPhoneCount').textContent=result.numbers.length+' número(s) único(s): '+result.complete.length+' com DDD e '+result.local.length+' sem DDD (ao final da lista). '+result.withoutPhone+' registro(s) sem número utilizável. Confirme o DDD dos números locais antes de usar no WhatsApp.';$('#ccPhoneCopy').disabled=!result.numbers.length;$('#ccPhoneCopyComplete').disabled=!result.complete.length;}
   function switchMode(mode){
     viewMode=mode;$('#ccInactive').classList.toggle('primary',mode==='inativos');$('#ccContacts').classList.toggle('primary',mode==='contatos');
     $('#ccStatus').value=mode==='inativos'?'pendente':'todos';applyStatus();
@@ -664,7 +672,8 @@
   function applyStatus(){
     const f=$('#ccStatus').value;
     const term=$('#inactiveSearch').value.trim().toLocaleUpperCase('pt-BR');
-    rows=(viewMode==='inativos'?allRows:contactRows).filter(r=>(viewMode==='inativos'?r.ccStatus!=='retornou':r.ccStatus!=='pendente')&&(f==='todos'||r.ccStatus===f)&&(viewMode==='inativos'||!term||[r.cliente,r.placa,r.veiculo,r.last_os_id,r.celular,r.telefone].join(' ').toLocaleUpperCase('pt-BR').includes(term)));
+    const combined=new Map(allRows.map(r=>[cycle(r),r]));for(const r of contactRows)combined.set(cycle(r),r);
+    rows=(viewMode==='inativos'?allRows:[...combined.values()]).filter(r=>(viewMode==='inativos'?r.ccStatus!=='retornou':true)&&(f==='todos'||r.ccStatus===f)&&(viewMode==='inativos'||!term||[r.cliente,r.placa,r.veiculo,r.last_os_id,r.celular,r.telefone].join(' ').toLocaleUpperCase('pt-BR').includes(term)));
     selected.clear();render();updateSelection();
     const stats=[['Inativos',allRows.filter(r=>r.ccStatus!=='retornou').length],['Pendentes',allRows.filter(r=>r.ccStatus==='pendente').length],['Contatados / agendados',contactRows.filter(r=>['contatado','agendado'].includes(r.ccStatus)).length],['Retornaram',contactRows.filter(r=>r.ccStatus==='retornou').length]];
     $('#ccTotals').innerHTML=stats.map(([t,v])=>'<div class="cc-stat"><strong>'+v+'</strong>'+esc(t)+'</div>').join('');
