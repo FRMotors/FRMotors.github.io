@@ -70,14 +70,14 @@ function renderBatch(){
  $p('pmBatchPrev').disabled=batchBusy||batchPage===0;$p('pmBatchNext').disabled=batchBusy||batchPage+1>=pages;
  updateBatchButtons();
 }
-function updateBatchButtons(){const n=batchSelected.size;$p('pmBatchAll').disabled=batchBusy||!batchRows.length;$p('pmBatchNone').disabled=batchBusy||!n;$p('pmBatchSave').disabled=batchBusy||!batchParams||!n||n>3000;$p('pmBatchSave').textContent='Criar '+n+' lembrete(s)';}
-function setBatchBusy(v){batchBusy=v;for(const id of ['pmBatchPreview','pmBatchHide','pmBatchService','pmBatchMonths','pmBatchUntil','pmBatchSearch','pmBatchOpen','pmNew','pmRefresh','pmClose'])$p(id).disabled=v;renderBatch();}
+function updateBatchButtons(){const n=batchSelected.size;$p('pmBatchAll').textContent=batchRows.length>3000?'Selecionar até 3.000':'Selecionar todos';$p('pmBatchAll').disabled=batchBusy||!batchRows.length;$p('pmBatchNone').disabled=batchBusy||!n;$p('pmBatchSave').disabled=batchBusy||!batchParams||!n||n>3000;$p('pmBatchSave').textContent='Criar '+n+' lembrete(s)';}
+function setBatchBusy(v){batchBusy=v;setBusy(v);for(const id of ['pmBatchPreview','pmBatchHide','pmBatchService','pmBatchMonths','pmBatchUntil','pmBatchSearch','pmBatchOpen','pmNew','pmRefresh','pmClose'])$p(id).disabled=v;renderBatch();}
 async function batchPreview(){
  if(busy||batchBusy||!state.user)return;
  const params=batchKey();if(!Number.isInteger(params.p_meses)||params.p_meses<1||params.p_meses>120){batchMsg('Informe um intervalo de 1 a 120 meses.');return;}
  clearBatch();const v=batchVersion,user=state.user.id;setBatchBusy(true);batchMsg('Consultando histórico…');
  try{let found=[],offset=0;for(;;){const {data,error}=await db.rpc('preventiva_candidatos_lote',params).order('referencia',{ascending:false}).order('placa',{ascending:true}).range(offset,offset+499);if(v!==batchVersion||state.user?.id!==user)return;if(error)throw error;found.push(...(data||[]));if((data||[]).length<500)break;offset+=data.length;}
- batchRows=found;batchParams=params;batchMsg(found.length+' veículo(s) elegível(is). Selecione os desejados; os lembretes existentes foram excluídos da sugestão.');
+ batchRows=found;batchParams=params;batchMsg(found.length+' veículo(s) elegível(is). Selecione os desejados; os lembretes existentes foram excluídos da sugestão. Limite de 3.000 por operação.');
  }catch(e){if(v===batchVersion)batchMsg('Não foi possível pesquisar clientes. Confira a conexão e os filtros.');}
  finally{if(v===batchVersion)setBatchBusy(false);}
 }
@@ -93,7 +93,7 @@ async function batchSave(){
 }
 $p('pmBatchOpen').onclick=async()=>{if(busy||batchBusy||!allowDiscard())return;resetForm();$p('pmBatch').hidden=false;clearBatch();batchMsg('Defina os filtros e pesquise clientes.');$p('pmBatch').scrollIntoView({block:'nearest'});try{const {data}=await db.rpc('shoficina_servicos_catalogo',{p_search:null,p_limit:200});if(data){$p('pmBatchCatalog').replaceChildren(...data.map(r=>{const o=document.createElement('option');o.value=r.descricao||'';return o;}));}}catch(_){}};
 $p('pmBatchPreview').onclick=batchPreview;$p('pmBatchSave').onclick=batchSave;$p('pmBatchHide').onclick=hideBatch;
-$p('pmBatchAll').onclick=()=>{batchSelected=new Set(batchRows.map(r=>r.placa));renderBatch();};$p('pmBatchNone').onclick=()=>{batchSelected.clear();renderBatch();};
+$p('pmBatchAll').onclick=()=>{batchSelected=new Set(batchRows.slice(0,3000).map(r=>r.placa));renderBatch();if(batchRows.length>3000)batchMsg('Selecionados os primeiros 3.000 veículos. Depois de salvar, pesquise novamente para gerar o restante.');};$p('pmBatchNone').onclick=()=>{batchSelected.clear();renderBatch();};
 $p('pmBatchPrev').onclick=()=>{batchPage--;renderBatch();};$p('pmBatchNext').onclick=()=>{batchPage++;renderBatch();};
 for(const id of ['pmBatchService','pmBatchMonths','pmBatchUntil','pmBatchSearch'])$p(id).oninput=()=>{clearBatch();batchMsg('Filtros alterados. Pesquise novamente.');};
 function close(){if(busy||batchBusy||!allowDiscard())return;hideBatch();resetForm();modal.classList.remove('show');window.dispatchEvent(new Event('fr-central-return'));}
