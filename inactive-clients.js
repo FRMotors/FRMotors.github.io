@@ -7,7 +7,7 @@
   const TRACK='lembretes_retorno_cliente';
   const labels={pendente:'Pendente',contatado:'Contatado',agendado:'Agendado',dispensado:'Dispensado',retornou:'Retornou'};
   const cycle=r=>String(r.cod_cliente)+':'+String(r.last_os_id);
-  let viewMode='inativos',appliedPhoneFilters='';
+  let appliedPhoneFilters='';
   const selected=new Map();
   let serviceLoaded=false;
   let serviceCatalog=[];
@@ -353,7 +353,7 @@
       @media print{#inactiveClientsModal,.inactive-btn{display:none!important}}
     `;
     style.textContent+=`
-      .cc-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:8px 18px}.cc-tabs .btn{min-height:40px;white-space:normal}
+      .cc-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding:8px 18px}.cc-tabs .btn{min-height:40px;white-space:normal}
       .cc-totals{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding:4px 18px 12px}.cc-stat{border:1px solid #dfe5e8;border-radius:9px;padding:8px;color:#51636b;font-size:11px}.cc-stat strong{display:block;font-size:19px;color:#17252d}.cc-row-actions{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin:8px 0 2px}.cc-row-actions .btn{font-size:11px;min-height:34px;padding:5px 8px}.cc-tag{border-radius:6px;background:#edf1f3;padding:5px 7px;font-weight:700;font-size:11px}.cc-tag.contatado,.cc-tag.agendado,.cc-tag.retornou{background:#e4f2e9;color:#17613d}.cc-tag.pendente{background:#fff1d1;color:#805000}
       .cc-phone-panel{padding:12px 18px;border-bottom:1px solid #e8edef;background:#f7f9fa}.cc-phone-panel[hidden]{display:none!important}.cc-phone-panel textarea{width:100%;min-height:140px;max-height:250px;box-sizing:border-box;font:14px monospace;resize:vertical}.cc-phone-panel .btn{min-height:38px;margin-top:8px}.cc-phone-panel p{font-size:12px;margin:6px 0;color:#51636b}
       @media(max-width:600px){.cc-tabs,.cc-totals{padding-left:10px;padding-right:10px}.cc-totals{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -387,7 +387,7 @@
           <div><h3>Central de clientes</h3><p>Relacionamento, retornos e manutenção preventiva em um só lugar.</p></div>
           <button class="btn" id="inactiveClose" type="button" aria-label="Fechar" title="Fechar" style="font-size:22px;line-height:1;min-width:44px;min-height:44px;flex-shrink:0">&times;</button>
         </div>
-        <div class="cc-tabs" role="group" aria-label="Central de clientes"><button type="button" class="btn primary" id="ccInactive">Inativos</button><button type="button" class="btn" id="ccPreventive">Preventiva</button><button type="button" class="btn" id="ccContacts">Contatos</button></div>
+        <div class="cc-tabs" role="group" aria-label="Central de clientes"><button type="button" class="btn primary" id="ccInactive">Inativos</button><button type="button" class="btn" id="ccPreventive">Preventiva</button></div>
         <div id="ccTotals" class="cc-totals" aria-live="polite"></div>
         <div class="inactive-filters">
           <div class="inactive-field"><label>Data-base</label><input id="inactiveDate" type="date"></div>
@@ -478,8 +478,7 @@
     });
 
     btn.onclick=()=>open(false);
-    $('#ccInactive').onclick=()=>switchMode('inativos');
-    $('#ccContacts').onclick=()=>switchMode('contatos');
+    $('#ccInactive').onclick=()=>{if(appliedPhoneFilters!==phoneFilterKey()||!hasSearched)search();};
     $('#ccPreventive').onclick=()=>{if(trackingBusy)return;close();document.getElementById('preventiveBtn')?.click();};
     $('#ccStatus').onchange=()=>applyStatus();
     $('#ccPhoneListBtn').onclick=async()=>{
@@ -684,15 +683,11 @@
     $('#ccPhoneCount').textContent=list.length+' número(s) único(s): '+result.complete.length+' com DDD e '+result.local.length+' sem DDD. '+result.withoutPhone+' registro(s) sem número utilizável.'+(result.converted?' DDD informado aplicado a '+result.converted+' números locais.':'');
     $('#ccPhoneCopy').disabled=!list.length;$('#ccPhoneCopyComplete').disabled=!result.complete.length;$('#ccPhoneDownload').disabled=!list.length;
   }
-  function switchMode(mode){
-    viewMode=mode;$('#ccInactive').classList.toggle('primary',mode==='inativos');$('#ccContacts').classList.toggle('primary',mode==='contatos');
-    $('#ccStatus').value=mode==='inativos'?'pendente':'todos';applyStatus();
-  }
   function applyStatus(){
     const f=$('#ccStatus').value;
     const term=$('#inactiveSearch').value.trim().toLocaleUpperCase('pt-BR');
     const combined=new Map(allRows.map(r=>[cycle(r),r]));for(const r of contactRows)combined.set(cycle(r),r);
-    rows=(viewMode==='inativos'?allRows:[...combined.values()]).filter(r=>(viewMode==='inativos'?r.ccStatus!=='retornou':true)&&(f==='todos'||r.ccStatus===f)&&(viewMode==='inativos'||!term||[r.cliente,r.placa,r.veiculo,r.last_os_id,r.celular,r.telefone].join(' ').toLocaleUpperCase('pt-BR').includes(term)));
+    rows=[...combined.values()].filter(r=>(f==='todos'||r.ccStatus===f)&&(!term||[r.cliente,r.placa,r.veiculo,r.last_os_id,r.celular,r.telefone,r.email].join(' ').toLocaleUpperCase('pt-BR').includes(term)||allRows.some(a=>cycle(a)===cycle(r))));
     selected.clear();render();updateSelection();
     const stats=[['Inativos',allRows.filter(r=>r.ccStatus!=='retornou').length],['Pendentes',allRows.filter(r=>r.ccStatus==='pendente').length],['Contatados / agendados',contactRows.filter(r=>['contatado','agendado'].includes(r.ccStatus)).length],['Retornaram',contactRows.filter(r=>r.ccStatus==='retornou').length]];
     $('#ccTotals').innerHTML=stats.map(([t,v])=>'<div class="cc-stat"><strong>'+v+'</strong>'+esc(t)+'</div>').join('');
