@@ -7,6 +7,7 @@
 'use strict';
 const months=['JANEIRO','FEVEREIRO','MARÇO','ABRIL','MAIO','JUNHO','JULHO','AGOSTO','SETEMBRO','OUTUBRO','NOVEMBRO','DEZEMBRO'];
 const norm=x=>String(x??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toUpperCase();
+const validOrder=r=>Number.isSafeInteger(Number(r.os))&&Number(r.os)>0&&months.some(m=>norm(m)===norm(r.mes));
 const money=new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'});
 const percent=new Intl.NumberFormat('pt-BR',{minimumFractionDigits:1,maximumFractionDigits:1});
 const round=n=>Math.round((n+Number.EPSILON)*100)/100;
@@ -17,13 +18,13 @@ function num(v){
 }
 function years(rows){
  if(!Array.isArray(rows))return [];
- return [...new Set(rows.filter(x=>String(x.cliente||'').trim())
+ return [...new Set(rows.filter(validOrder)
    .map(x=>Number(x.ano)).filter(x=>Number.isInteger(x)&&x>=2000&&x<=2100))]
   .sort((a,b)=>b-a);
 }
 function companies(rows,year='todos'){
  if(!Array.isArray(rows))return [];
- return [...new Set(rows.filter(x=>String(x.cliente||'').trim()&&
+ return [...new Set(rows.filter(x=>validOrder(x)&&
     (year==='todos'||String(x.ano)===String(year)))
    .map(x=>norm(x.empresa)).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
 }
@@ -31,7 +32,7 @@ function summarize(rows,{year='todos',month='todos',company='TODAS'}={}){
  if(!Array.isArray(rows))throw Error('Dados das O.S. indisponíveis.');
  const chosenMonth=month==='todos'?'todos':norm(month);
  const chosenCompany=company==='TODAS'?'TODAS':norm(company);
- const filtered=rows.filter(r=>String(r.cliente||'').trim()&&
+ const filtered=rows.filter(r=>validOrder(r)&&
   (year==='todos'||String(r.ano)===String(year))&&
   (chosenMonth==='todos'||norm(r.mes)===chosenMonth)&&
   (chosenCompany==='TODAS'||norm(r.empresa)===chosenCompany));
