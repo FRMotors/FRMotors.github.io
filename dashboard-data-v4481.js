@@ -21,7 +21,7 @@ function dUpdateYearUi(){
   if(empty) empty.innerHTML='Importe a planilha com a aba <b>BASE '+year+'</b> para alimentar o Dashboard.';
 }
 
-async function dFetchAllYearRows(year,{nonEmptyClient=false}={}){
+async function dFetchAllYearRows(year){
   const pageSize=1000;
   const all=[];
   let from=0;
@@ -33,8 +33,6 @@ async function dFetchAllYearRows(year,{nonEmptyClient=false}={}){
       .eq('ano',year)
       .order('os',{ascending:true})
       .range(from,from+pageSize-1);
-
-    if(nonEmptyClient) query=query.neq('cliente','');
 
     const {data,error}=await query;
     if(error) return {data:null,error};
@@ -928,6 +926,7 @@ function dNum(v){
 function dNorm(v){
   return dText(v).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/\s+/g,' ').trim();
 }
+function dValidOrder(r){return Number.isSafeInteger(Number(r.os))&&Number(r.os)>0&&dashMonths.some(m=>dNorm(m)===dNorm(r.mes));}
 function dEmpresa(cliente){
   const s=dNorm(cliente);
   if(s.includes('ISOCAR'))return 'ISOCAR';
@@ -969,9 +968,8 @@ function dMonthlyWorkbookSummary(workbook){
     let monthBruto=0;
     let monthCount=0;
     for(const r of matrix.slice(1)){
-      const os=Math.trunc(dNum(r[ixOs]));
-      const cliente=dText(r[ixCliente]);
-      if(!os||!cliente) continue;
+      const os=dNum(r[ixOs]);
+      if(!Number.isSafeInteger(os)||os<=0) continue;
       monthBruto+=dNum(r[ixBruto]);
       monthCount++;
     }
@@ -1155,11 +1153,10 @@ function dParseWorkbook(workbook){
 
   const byOs=new Map();
   for(const r of matrix.slice(1)){
-    const os=Math.trunc(dNum(r[ix.os]));
-    if(!os) continue;
+    const os=dNum(r[ix.os]);
+    if(!Number.isSafeInteger(os)||os<=0) continue;
 
     const cliente=dText(r[ix.cliente]);
-    if(!cliente) continue;
 
     const mes=dText(r[ix.mes]).toLocaleUpperCase('pt-BR');
     const bruto=dNum(r[ix.bruto]);
@@ -1168,13 +1165,8 @@ function dParseWorkbook(workbook){
     const liquido=dNum(r[ix.liquido]);
     const tecnico=dText(r[ix.tecnico]).toLocaleUpperCase('pt-BR');
 
-    const mesIndex=dashMonths.findIndex(m=>dNorm(m)===dNorm(mes));
-    const hoje=new Date();
-    const anoAtual=hoje.getFullYear();
-    const mesAtualIndex=hoje.getMonth();
-    const mesJaEncerrado=year===anoAtual && mesIndex>=0 && mesIndex<mesAtualIndex;
-    const semMovimento=Math.abs(bruto)<0.005 && Math.abs(gasto)<0.005 && Math.abs(maoObra)<0.005 && Math.abs(liquido)<0.005;
-    if(mesIndex>=0 && mesJaEncerrado && semMovimento && !tecnico) continue;
+    if(!dValidOrder({os,mes}))throw new Error('O.S. '+os+' tem mês inválido na '+baseName+'. Corrija a planilha antes de importar.');
+    if(byOs.has(os))throw new Error('O.S. '+os+' duplicada na '+baseName+'. Corrija a duplicidade antes de importar.');
 
     const row={
       ano:year,
@@ -1207,7 +1199,7 @@ async function dLoad(){
   dUpdateYearUi();
   if(status) status.textContent='Carregando indicadores de '+year+'...';
 
-  const {data,error}=await dFetchAllYearRows(dSelectedYear(),{nonEmptyClient:true});
+  const {data,error}=await dFetchAllYearRows(year);
 
   if(error){
     console.error(error);
@@ -1222,7 +1214,7 @@ async function dLoad(){
     if(status) status.textContent='Erro ao carregar indicadores: '+String(error.message||error);
     return;
   }
-  dashRows=(data||[]).filter(r=>dText(r.cliente));
+  dashRows=(data||[]).filter(dValidOrder);
   if(status) status.textContent=dashRows.length?dashRows.length+' registros válidos em '+year+'.':'Nenhuma base importada para '+year+'.';
   const empty=document.getElementById('dashboardEmpty');
   if(empty) empty.style.display=dashRows.length?'none':'block';
@@ -1257,7 +1249,7 @@ function dRender(){
   document.getElementById('kpiAbaixo').textContent=String(rows.filter(r=>dNorm(r.status)==='ABAIXO').length);
 
   const monthlyTotals=dMonthlyTotals(rows);
-  window.__FR_DASH_BUILD__='4.4.81';
+  window.__FR_DASH_BUILD__='4.5.28';
   const dezembro=monthlyTotals.find(x=>dNorm(x.month)==='DEZEMBRO');
   if(dSelectedYear()===2025 && dezembro){
     console.info('[FR Dashboard 4.4.81] Dezembro 2025', {
@@ -1326,8 +1318,6 @@ async function dImport(file){
         byMonth:{}
       };
     }
-    dSaveReconciliation(monthlySummary,file.name);
-
     status.textContent='Comparando com a nuvem...';
     const {data:existing,error}=await dFetchAllYearRows(dSelectedYear());
     if(error){
@@ -1367,7 +1357,7 @@ async function dImport(file){
       iguais+' sem mudanças\n'+
       removidos.length+' removidas do Dashboard\n'+
       (removidos.length?'O.S. removidas: '+removidos.slice(0,30).map(r=>r.os).join(', ')+(removidos.length>30?' ...':'')+'\n':'')+
-      '\nO.S. antigas totalmente zeradas e sem técnico também são ignoradas.\n'+
+      '\nToda O.S. numerada com mês válido é contabilizada, mesmo sem cliente, técnico ou valores.\n'+
       'Somente a aba '+baseName+' será considerada.\n\nContinuar?'
     );
     if(!ok){status.textContent='Sincronização cancelada.';return;}
@@ -1395,6 +1385,7 @@ async function dImport(file){
     }
 
     status.textContent='Concluído: '+novos+' novas, '+alterados+' atualizadas e '+removidos.length+' removidas.';
+    dSaveReconciliation(monthlySummary,file.name);
     await dLoad();
   }catch(err){
     console.error(err);
