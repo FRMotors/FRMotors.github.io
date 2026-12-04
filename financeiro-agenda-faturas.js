@@ -19,7 +19,7 @@ const cmpMonth=x=>x?date(x).slice(3):'Mês desconhecido';
 const out=(id,t)=>{if($(id))$(id).textContent=t};
 let invoices=[],declarations=[],payments=[],fullPayments=[],deadlines=[];
 let bills=[],manualBills=[],installmentBills=[],supplierNames=new Map(),billLinks=[],manualBankLinks=[],receivables=[];
-let working=null,loading=null,filter='todos',typeFilter='todos',selectedDay=null,month=new Date(),busy=false,page=0;
+let working=null,loading=null,filter='todos',typeFilter='todos',selectedDay=null,month=new Date(),busy=false,page=0,agendaReady=false;
 const PAGE_SIZE=10;
 month=new Date(month.getFullYear(),month.getMonth(),1);
 async function queryAll(builder,max=3000){
@@ -175,7 +175,36 @@ function render(){
  if($('ag-page-prev'))$('ag-page-prev').disabled=page===0;
  if($('ag-page-next'))$('ag-page-next').disabled=page>=pages-1;
  renderCalendar(pending);
+ renderMonthlyExpenses(pending);
  renderUpcomingBills(pending,day);
+}
+function monthlyExpenses(pending,selectedMonth){
+ const byMonth=new Map(),undated={boleto:0,cartao:0,total:0,count:0};
+ const zero=()=>({boleto:0,cartao:0,total:0,count:0});
+ byMonth.set(selectedMonth,zero());
+ const seen=new Set();
+ for(const f of pending){
+  if(!['boleto','cartao'].includes(f.kind)||!Number.isSafeInteger(f.rest)||f.rest<=0)continue;
+  if(f.agendaId&&seen.has(f.agendaId))continue;
+  if(f.agendaId)seen.add(f.agendaId);
+  const key=/^\d{4}-(0[1-9]|1[0-2])-\d{2}$/.test(String(f.vencimento||''))?f.vencimento.slice(0,7):null;
+  const item=key?(byMonth.get(key)||zero()):undated;
+  item[f.kind]+=f.rest;item.total+=f.rest;item.count++;
+  if(key)byMonth.set(key,item);
+ }
+ return {months:[...byMonth.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([key,v])=>({key,...v})),undated};
+}
+function renderMonthlyExpenses(pending){
+ const root=$('ag-monthly-expenses'),body=$('ag-expense-months');if(!root||!body)return;
+ if(!agendaReady){out('ag-expense-total','—');out('ag-expense-month','Aguardando consulta');out('ag-expense-undated','—');body.innerHTML='<tr><td colspan="4" class="empty">Dados ainda não confirmados.</td></tr>';return;}
+ const selected=month.getFullYear()+'-'+String(month.getMonth()+1).padStart(2,'0');
+ const result=monthlyExpenses(pending,selected),active=result.months.find(x=>x.key===selected);
+ const monthName=key=>new Intl.DateTimeFormat('pt-BR',{month:'short',year:'numeric',timeZone:'UTC'}).format(new Date(key+'-01T00:00:00Z')).replace('.','');
+ out('ag-expense-month',new Intl.DateTimeFormat('pt-BR',{month:'long',year:'numeric'}).format(month));
+ out('ag-expense-total',brl(active.total/100));
+ out('ag-expense-detail',active.count+' compromisso(s) pendente(s)');
+ out('ag-expense-undated',brl(result.undated.total/100));
+ body.innerHTML=result.months.map(x=>'<tr'+(x.key===selected?' class="ag-expense-active"':'')+'><td><button class="ag-expense-month-btn" type="button" data-ag-expense-month="'+esc(x.key)+'" aria-pressed="'+(x.key===selected)+'">'+esc(monthName(x.key))+'</button></td><td class="money">'+brl(x.boleto/100)+'</td><td class="money">'+brl(x.cartao/100)+'</td><td class="money"><strong>'+brl(x.total/100)+'</strong></td></tr>').join('');
 }
 function renderCalendar(pending){
  const name=new Intl.DateTimeFormat('pt-BR',{month:'long',year:'numeric'}).format(month);
@@ -282,6 +311,7 @@ async function refresh(){
   try{
    if(typeof db==='undefined'||!db)throw Error('Conexão financeira indisponível.');
    out('ag-status','Carregando boletos, faturas, saldos e vencimentos...');
+   agendaReady=false;renderMonthlyExpenses([]);
    const {data:authorized,error:authError}=await db.rpc('fluxo_caixa_autorizado');
    if(authError||authorized!==true)throw Error('Acesso ao financeiro não autorizado.');
    const [inv,dec,par,full,ag,cp,av,linked,linkedBank,rec,parcelas,fornecedores]=await Promise.all([
@@ -320,7 +350,7 @@ async function refresh(){
    invoices=inv;declarations=dec;payments=par;fullPayments=full;deadlines=ag;
    bills=cp;manualBills=av;installmentBills=parcelas; supplierNames=new Map(fornecedores.map(x=>[x.id,x.nome]));
    billLinks=linked;manualBankLinks=linkedBank;receivables=rec;
-   render();
+   agendaReady=true;render();
    const active=allAgendaItems();
    if(window.frPendingUI)window.frPendingUI.publish('agenda',window.frPendingUI.summarizeAgenda(active,localDay()));
    const billCount=active.filter(x=>x.kind==='boleto').length;
@@ -333,6 +363,7 @@ async function refresh(){
     ' conta(s) a receber pendentes no calendário. '+declarations.length+
     ' faturas quitadas por confirmação histórica. Nenhuma nova saída de caixa.');
   }catch(e){
+   agendaReady=false;renderMonthlyExpenses([]);
    window.frPendingUI?.publish('agenda',null);
    out('ag-status','Erro ao consultar agenda: '+(e.message||e));
    if($('ag-rows'))$('ag-rows').innerHTML='<tr><td colspan="8" class="empty">Não foi possível carregar a agenda.</td></tr>';
@@ -378,6 +409,7 @@ function init(){
  $('ag-clear-day')?.addEventListener('click',()=>{selectedDay=null;page=0;render()});
  $('ag-page-prev')?.addEventListener('click',()=>{page--;render()});
  $('ag-page-next')?.addEventListener('click',()=>{page++;render()});
+ $('ag-expense-months')?.addEventListener('click',e=>{const button=e.target.closest('[data-ag-expense-month]');if(!button)return;const key=button.dataset.agExpenseMonth;if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(key))return;const [y,m]=key.split('-').map(Number);month=new Date(y,m-1,1);selectedDay=null;page=0;render();});
  $('ag-prev')?.addEventListener('click',()=>{
   month=new Date(month.getFullYear(),month.getMonth()-1,1);selectedDay=null;render()
  });
