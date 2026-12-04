@@ -174,39 +174,70 @@ async function saveInvoice(e){
   toast(f.dataset.id?'Boleto atualizado.':'Boleto registrado como valor a receber, sem entrada no caixa.');
  }catch(err){report('ar-invoice-feedback','Não foi possível salvar: '+err.message,true)}finally{b.disabled=false}
 }
-function payOpen(id){
+async function payOpen(id){
  const x=state.accounts.find(v=>v.id===id);
  if(!x)return;
  const f=$('ar-pay-form');f.reset();delete f.dataset.chave;f.dataset.id=id;
  $('ar-pay-feedback').textContent='';
  f.elements.data.value=localToday();
+ f.elements.origem.value='existente';
  f.elements.valor.value=(Number(x.valor)-Number(x.valor_recebido)).toFixed(2);
  $('ar-pay-subtitle').textContent=(x.fin_receber_clientes?.nome||'Cliente')+' · saldo '+fmt(Number(x.valor)-Number(x.valor_recebido));
  changePayOrigin();
  dialog('ar-pay-dialog');
+ await refreshPayEntries();
+}
+function matchingEntries(cash,receipts,value,date){
+ const used=new Set(receipts.map(x=>x.movimento_id));
+ if(value===null)return {available:[],linked:[]};
+ const matches=cash.filter(m=>m.tipo==='entrada'&&m.estado==='confirmado'&&cents(m.valor)===value);
+ const rank=m=>m.data_movimento===date?0:1;
+ const sort=(a,b)=>rank(a)-rank(b)||String(b.data_movimento).localeCompare(String(a.data_movimento))||String(a.id).localeCompare(String(b.id));
+ return {available:matches.filter(m=>!used.has(m.id)).sort(sort),linked:matches.filter(m=>used.has(m.id)).sort(sort)};
+}
+let payLoadVersion=0,payLoading=false,payEntriesError=false;
+async function refreshPayEntries(){
+ const f=$('ar-pay-form'),v=++payLoadVersion,id=f.dataset.id;payLoading=true;payEntriesError=false;
+ $('ar-pay-submit').disabled=true;$('ar-pay-refresh').disabled=true;
+ report('ar-pay-feedback','Atualizando entradas do extrato...');
+ try{
+  const [cash,receipts]=await Promise.all([
+   fetchAll(()=>db.from('fin_movimentos').select('id,data_movimento,tipo,estado,descricao,valor,meio_pagamento,origem').eq('tipo','entrada').eq('estado','confirmado').order('data_movimento',{ascending:false}).order('id')),
+   fetchAll(()=>db.from('fin_recebimentos').select('id,conta_receber_id,movimento_id,recebido_em,valor,meio,criado_em').order('recebido_em',{ascending:false}).order('id'))
+  ]);
+  if(v!==payLoadVersion||f.dataset.id!==id)return;
+  state.cash=cash;state.receipts=receipts;
+ }catch(e){if(v===payLoadVersion)payEntriesError=true;}
+ finally{if(v===payLoadVersion){payLoading=false;$('ar-pay-refresh').disabled=false;changePayOrigin();}}
 }
 function movementChoices(){
  const f=$('ar-pay-form'),list=$('ar-pay-existing');
  if(!f||!list)return;
+ const existing=f.elements.origem.value==='existente';
+ if(payLoading){$('ar-pay-submit').disabled=true;return;}
+ if(payEntriesError){list.replaceChildren(new Option('Consulta indisponível',''));$('ar-pay-submit').disabled=true;report('ar-pay-feedback','Não foi possível atualizar o extrato. Clique em Atualizar entradas antes de confirmar.',true);return;}
  const value=cents(f.elements.valor.value),date=f.elements.data.value;
- const used=new Set(state.receipts.map(x=>x.movimento_id));
- const available=state.cash.filter(m=>!used.has(m.id)&&m.data_movimento===date&&cents(m.valor)===value
-   &&(!m.meio_pagamento||['boleto','pix','debito','dinheiro','transferencia','outro'].includes(m.meio_pagamento)));
+ const {available,linked}=matchingEntries(state.cash,state.receipts,value,date);
+ const same=available.filter(m=>m.data_movimento===date).length;
  const current=list.value;
- list.replaceChildren(new Option(available.length?'Selecione a entrada correspondente':'Nenhuma entrada encontrada para esta data e valor',''));
- for(const m of available)list.add(new Option(showDate(m.data_movimento)+' · '+fmt(m.valor)+' · '+String(m.descricao||'').slice(0,65),m.id));
+ list.replaceChildren(new Option(available.length?'Selecione a entrada correspondente':'Nenhuma entrada disponível com esse valor',''));
+ for(const m of available)list.add(new Option((m.data_movimento===date?'Data informada · ':'Outra data · ')+showDate(m.data_movimento)+' · '+fmt(m.valor)+' · '+String(m.descricao||'').slice(0,100),m.id));
  if(available.some(m=>m.id===current))list.value=current;
- if(f.elements.origem.value==='existente')report('ar-pay-feedback',
-  available.length?'Selecione a entrada que já consta no banco. Ela não será contabilizada outra vez.':'Não existe entrada para essa data e valor. Confira o extrato antes de lançar uma nova entrada.',!available.length);
+ $('ar-pay-submit').disabled=existing&&!list.value;
+ if(existing){
+  let message=value===null?'Informe o valor recebido.':available.length?available.length+' entrada(s) de mesmo valor, '+same+' na data informada. Selecione a correspondente; a data será ajustada para a do extrato.':linked.length?'Há '+linked.length+' entrada(s) com esse valor, mas já vinculadas a recebimentos. Confira o histórico.':'Nenhuma entrada confirmada e não vinculada com esse valor foi encontrada nas datas consultadas. Confira o extrato e o valor.';
+  if(available.length&&linked.length)message+=' Outras '+linked.length+' entrada(s) já estão vinculadas.';
+  report('ar-pay-feedback',message,!available.length);
+ }
 }
 function changePayOrigin(){
  const f=$('ar-pay-form'),existing=f.elements.origem.value==='existente';
  $('ar-existing-label').hidden=!existing;
  $('ar-pay-existing').required=existing;
- if(existing)movementChoices();else report('ar-pay-feedback','O recebimento criará uma nova entrada efetiva no caixa.');
+ if(existing)movementChoices();else{ $('ar-pay-submit').disabled=payLoading||payEntriesError;if(!payLoading&&!payEntriesError)report('ar-pay-feedback','O recebimento criará uma nova entrada efetiva no caixa. Confira se já existe uma entrada em outra data.');}
 }
 async function savePay(e){
- e.preventDefault();const f=e.target,b=$('ar-pay-submit');b.disabled=true;
+ e.preventDefault();const f=e.target,b=$('ar-pay-submit');if(payLoading||payEntriesError)return;b.disabled=true;
  try{
   const x=Object.fromEntries(new FormData(f)),amount=cents(x.valor);
   if(amount===null)throw Error('Informe um valor recebido válido.');
@@ -215,13 +246,14 @@ async function savePay(e){
   const remaining=Math.round((Number(account.valor)-Number(account.valor_recebido))*100);
   if(amount>remaining)throw Error('O recebimento não pode superar o saldo restante.');
   if(!x.data)throw Error('Informe a data do recebimento.');
-  if(x.origem==='existente'&&!x.movimento)throw Error('Selecione uma entrada bancária existente.');
+  if(x.origem==='existente'){
+   const m=state.cash.find(m=>m.id===x.movimento);if(!m||m.data_movimento!==x.data||cents(m.valor)!==amount||state.receipts.some(r=>r.movimento_id===m.id))throw Error('Selecione uma entrada disponível e confira a data e o valor do extrato.');
+  }
   if(x.origem==='novo'){
-   const unlinked=new Set(state.receipts.map(r=>r.movimento_id));
-   const possible=state.cash.filter(m=>!unlinked.has(m.id) && m.data_movimento===x.data && cents(m.valor)===amount);
+   const {available:possible,linked}=matchingEntries(state.cash,state.receipts,amount,x.data);
    if(possible.length){
-    if(!window.confirm('Atenção: já existem '+possible.length+' entrada(s) de mesmo valor e data no caixa. Se uma delas for este pagamento, cancele e escolha Vincular entrada já registrada. Confirma que é um NOVO recebimento diferente?'))return;
-   }else if(!window.confirm('Confirma que este valor foi recebido e ainda NÃO consta no extrato importado? Uma nova entrada será adicionada ao caixa.'))return;
+    if(!window.confirm('Atenção: já existem '+possible.length+' entrada(s) disponíveis de mesmo valor no caixa, inclusive em outras datas. Se uma delas for este pagamento, cancele e escolha Vincular entrada já registrada. Confirma que é um NOVO recebimento diferente?'))return;
+   }else if(!window.confirm((linked.length?'Já existem '+linked.length+' entrada(s) desse valor vinculadas a outros recebimentos. Confira se não é o mesmo pagamento. ':'')+'Confirma que este valor foi recebido e ainda NÃO consta no extrato importado? Uma nova entrada será adicionada ao caixa.'))return;
   }
   const key=f.dataset.chave||(f.dataset.chave='fr-receber-pago-'+crypto.randomUUID());
   const {data,error}=await db.rpc('fin_receber_registrar',{
@@ -264,7 +296,7 @@ function init(){
  const holder=document.createElement('div');
  holder.innerHTML="\n<section class=\"view\" data-view-panel=\"receivables\" hidden aria-label=\"Contas a receber\">\n <div class=\"section-header\">\n  <div><p class=\"eyebrow\">Financeiro · operações</p>\n   <h1 class=\"page-heading\">Contas a receber</h1>\n   <p class=\"page-description\">Boletos emitidos para empresas e clientes. O valor só entra no caixa quando há recebimento efetivo.</p>\n  </div>\n  <div class=\"header-buttons\">\n   <button class=\"btn\" id=\"ar-client-new\" type=\"button\">Novo cliente</button>\n   <button class=\"btn btn-primary\" id=\"ar-invoice-new\" type=\"button\">Novo boleto a receber</button>\n  </div>\n </div>\n <div class=\"section-card-list\">\n  <article class=\"insight-card\"><span>Saldo a receber</span><strong id=\"ar-open-total\">R$ 0,00</strong><small>Ainda não entrou no caixa</small></article>\n  <article class=\"insight-card\"><span>Vencido</span><strong id=\"ar-overdue-total\">R$ 0,00</strong><small>Saldo de boletos com prazo vencido</small></article>\n  <article class=\"insight-card\"><span>Recebido</span><strong id=\"ar-paid-total\">R$ 0,00</strong><small>Entradas vinculadas, sem duplicar</small></article>\n  <article class=\"insight-card\"><span>Boletos pendentes</span><strong id=\"ar-open-count\">0</strong><small>Abertos e parcialmente recebidos</small></article>\n </div>\n <section class=\"card\" style=\"margin-top:18px\">\n  <div class=\"card-head\"><div><h2>Boletos emitidos</h2><p>Vencimentos, pagamentos parciais e valores recebidos.</p></div>\n   <button id=\"ar-refresh\" class=\"btn\" type=\"button\">Atualizar</button>\n  </div>\n  <div class=\"data-toolbar\">\n   <label class=\"search-box\"><input id=\"ar-search\" type=\"search\" placeholder=\"Buscar empresa, descrição, boleto ou valor\" aria-label=\"Pesquisar contas a receber\"></label>\n   <select id=\"ar-filter\" class=\"filter-select\" aria-label=\"Situação das contas a receber\">\n    <option value=\"todos\">Todos</option><option value=\"aberto\">Em aberto</option>\n    <option value=\"vencido\">Vencidos</option><option value=\"parcial\">Parcialmente recebidos</option>\n    <option value=\"recebido\">Recebidos</option><option value=\"cancelado\">Cancelados</option>\n   </select>\n   <button type=\"button\" class=\"btn\" id=\"ar-clear-filters\">Limpar filtros</button>\n  </div>\n  <p id=\"ar-status\" class=\"info-note\" role=\"status\">Carregando contas a receber...</p>\n  <div class=\"table-wrap\"><table class=\"data-table\"><thead><tr>\n   <th>Vencimento</th><th>Empresa / boleto</th><th>Descrição</th><th class=\"money\">Valor</th>\n   <th class=\"money\">Recebido</th><th class=\"money\">Saldo</th><th>Situação</th><th>Ações</th>\n  </tr></thead><tbody id=\"ar-rows\"><tr><td colspan=\"8\">Carregando...</td></tr></tbody></table></div>\n  <div class=\"table-footer\"><span id=\"ar-count\">0 boletos</span></div>\n  <p class=\"info-note\">Esta tela registra boletos que você já emitiu. Não gera um boleto bancário. Se o pagamento já está no extrato, vincule a entrada existente em vez de lançar outra.</p>\n </section>\n</section>";
  anchor.parentNode.insertBefore(holder.firstElementChild,anchor);
- $('main-content').insertAdjacentHTML('beforeend',"\n<dialog id=\"ar-client-dialog\" class=\"fin-dialog\" aria-labelledby=\"ar-client-title\">\n <div class=\"dialog-head\"><div><h2 id=\"ar-client-title\">Novo cliente ou empresa</h2><p>Quem deve pagar o boleto?</p></div><button type=\"button\" class=\"dialog-close\" data-ar-close=\"ar-client-dialog\" aria-label=\"Fechar\">×</button></div>\n <div class=\"dialog-body\"><form id=\"ar-client-form\" class=\"fields\">\n  <label style=\"grid-column:1/-1\">Empresa / nome<input name=\"nome\" minlength=\"2\" maxlength=\"160\" required placeholder=\"Razão social ou nome\"></label>\n  <label>CPF / CNPJ (opcional)<input name=\"documento\" maxlength=\"32\"></label>\n  <label>Telefone (opcional)<input name=\"telefone\" maxlength=\"40\"></label>\n  <label>E-mail (opcional)<input name=\"email\" type=\"email\" maxlength=\"254\"></label>\n  <label style=\"grid-column:1/-1\">Observações<input name=\"observacoes\" maxlength=\"500\"></label>\n  <div style=\"grid-column:1/-1\"><p id=\"ar-client-feedback\" class=\"status\" role=\"status\"></p>\n   <div class=\"form-actions\"><button type=\"button\" class=\"btn\" data-ar-close=\"ar-client-dialog\">Cancelar</button>\n   <button id=\"ar-client-submit\" class=\"btn btn-primary\" type=\"submit\">Salvar cliente</button></div>\n  </div>\n </form></div>\n</dialog>\n<dialog id=\"ar-invoice-dialog\" class=\"fin-dialog\" aria-labelledby=\"ar-invoice-title\">\n <div class=\"dialog-head\"><div><h2 id=\"ar-invoice-title\">Novo boleto a receber</h2><p>Não registra dinheiro em caixa antes do pagamento.</p></div><button type=\"button\" class=\"dialog-close\" data-ar-close=\"ar-invoice-dialog\" aria-label=\"Fechar\">×</button></div>\n <div class=\"dialog-body\"><form id=\"ar-invoice-form\" class=\"fields\">\n  <label style=\"grid-column:1/-1\">Empresa ou cliente<select name=\"cliente_id\" id=\"ar-invoice-client\" required><option value=\"\">Selecione</option></select></label>\n  <button id=\"ar-inline-client\" type=\"button\" class=\"btn\">Cadastrar novo cliente</button>\n  <label>Número do boleto / documento<input name=\"numero_documento\" maxlength=\"120\" placeholder=\"Ex.: BOLETO-001\"></label>\n  <label>Data de emissão<input name=\"emissao\" type=\"date\" required></label>\n  <label>Vencimento<input name=\"vencimento\" type=\"date\" required></label>\n  <label>Valor (R$)<input name=\"valor\" type=\"number\" min=\"0.01\" step=\"0.01\" required></label>\n  <label style=\"grid-column:1/-1\">Descrição<input name=\"descricao\" minlength=\"2\" maxlength=\"250\" required placeholder=\"Ex.: Serviço de manutenção\"></label>\n  <label style=\"grid-column:1/-1\">Observações<textarea name=\"observacoes\" maxlength=\"2000\" rows=\"2\"></textarea></label>\n  <div style=\"grid-column:1/-1\"><p id=\"ar-invoice-feedback\" class=\"status\" role=\"status\"></p>\n   <div class=\"form-actions\"><button type=\"button\" class=\"btn\" data-ar-close=\"ar-invoice-dialog\">Cancelar</button>\n    <button id=\"ar-invoice-submit\" type=\"submit\" class=\"btn btn-primary\">Salvar boleto</button></div>\n  </div>\n </form></div>\n</dialog>\n<dialog id=\"ar-pay-dialog\" class=\"fin-dialog\" aria-labelledby=\"ar-pay-title\">\n <div class=\"dialog-head\"><div><h2 id=\"ar-pay-title\">Dar baixa no recebimento</h2><p id=\"ar-pay-subtitle\"></p></div><button type=\"button\" class=\"dialog-close\" data-ar-close=\"ar-pay-dialog\" aria-label=\"Fechar\">×</button></div>\n <div class=\"dialog-body\"><form id=\"ar-pay-form\" class=\"fields\">\n  <label>Data do recebimento<input name=\"data\" type=\"date\" required></label>\n  <label>Valor recebido (R$)<input name=\"valor\" type=\"number\" min=\"0.01\" step=\"0.01\" required></label>\n  <label>Meio<select name=\"meio\"><option value=\"boleto\">Boleto</option><option value=\"pix\">PIX</option><option value=\"transferencia\">Transferência</option><option value=\"dinheiro\">Dinheiro</option><option value=\"debito\">Débito</option><option value=\"outro\">Outro</option></select></label>\n  <label>Origem do dinheiro<select name=\"origem\" id=\"ar-pay-origin\">\n    <option value=\"novo\">Registrar nova entrada de caixa</option>\n    <option value=\"existente\">Vincular entrada já registrada no extrato</option>\n   </select></label>\n  <label id=\"ar-existing-label\" style=\"grid-column:1/-1\" hidden>Entrada bancária existente<select name=\"movimento\" id=\"ar-pay-existing\"><option value=\"\">Selecione uma entrada da mesma data e valor</option></select></label>\n  <div style=\"grid-column:1/-1\"><p class=\"info-note\">Caso o dinheiro já apareça no extrato bancário importado, escolha <strong>Vincular entrada já registrada</strong>. Não crie um segundo lançamento para o mesmo recebimento.</p>\n   <p id=\"ar-pay-feedback\" class=\"status\" role=\"status\"></p>\n   <div class=\"form-actions\"><button type=\"button\" class=\"btn\" data-ar-close=\"ar-pay-dialog\">Cancelar</button>\n    <button id=\"ar-pay-submit\" class=\"btn btn-primary\" type=\"submit\">Confirmar recebimento</button></div>\n  </div>\n </form></div>\n</dialog>\n<dialog id=\"ar-history-dialog\" class=\"fin-dialog\" aria-labelledby=\"ar-history-title\">\n <div class=\"dialog-head\"><div><h2 id=\"ar-history-title\">Histórico de recebimentos</h2><p>Pagamentos já vinculados ao caixa.</p></div><button type=\"button\" class=\"dialog-close\" data-ar-close=\"ar-history-dialog\" aria-label=\"Fechar\">×</button></div>\n <div class=\"dialog-body\"><div id=\"ar-history-content\"></div><div class=\"form-actions\"><button type=\"button\" class=\"btn\" data-ar-close=\"ar-history-dialog\">Fechar</button></div></div>\n</dialog>");
+ $('main-content').insertAdjacentHTML('beforeend',"\n<dialog id=\"ar-client-dialog\" class=\"fin-dialog\" aria-labelledby=\"ar-client-title\">\n <div class=\"dialog-head\"><div><h2 id=\"ar-client-title\">Novo cliente ou empresa</h2><p>Quem deve pagar o boleto?</p></div><button type=\"button\" class=\"dialog-close\" data-ar-close=\"ar-client-dialog\" aria-label=\"Fechar\">×</button></div>\n <div class=\"dialog-body\"><form id=\"ar-client-form\" class=\"fields\">\n  <label style=\"grid-column:1/-1\">Empresa / nome<input name=\"nome\" minlength=\"2\" maxlength=\"160\" required placeholder=\"Razão social ou nome\"></label>\n  <label>CPF / CNPJ (opcional)<input name=\"documento\" maxlength=\"32\"></label>\n  <label>Telefone (opcional)<input name=\"telefone\" maxlength=\"40\"></label>\n  <label>E-mail (opcional)<input name=\"email\" type=\"email\" maxlength=\"254\"></label>\n  <label style=\"grid-column:1/-1\">Observações<input name=\"observacoes\" maxlength=\"500\"></label>\n  <div style=\"grid-column:1/-1\"><p id=\"ar-client-feedback\" class=\"status\" role=\"status\"></p>\n   <div class=\"form-actions\"><button type=\"button\" class=\"btn\" data-ar-close=\"ar-client-dialog\">Cancelar</button>\n   <button id=\"ar-client-submit\" class=\"btn btn-primary\" type=\"submit\">Salvar cliente</button></div>\n  </div>\n </form></div>\n</dialog>\n<dialog id=\"ar-invoice-dialog\" class=\"fin-dialog\" aria-labelledby=\"ar-invoice-title\">\n <div class=\"dialog-head\"><div><h2 id=\"ar-invoice-title\">Novo boleto a receber</h2><p>Não registra dinheiro em caixa antes do pagamento.</p></div><button type=\"button\" class=\"dialog-close\" data-ar-close=\"ar-invoice-dialog\" aria-label=\"Fechar\">×</button></div>\n <div class=\"dialog-body\"><form id=\"ar-invoice-form\" class=\"fields\">\n  <label style=\"grid-column:1/-1\">Empresa ou cliente<select name=\"cliente_id\" id=\"ar-invoice-client\" required><option value=\"\">Selecione</option></select></label>\n  <button id=\"ar-inline-client\" type=\"button\" class=\"btn\">Cadastrar novo cliente</button>\n  <label>Número do boleto / documento<input name=\"numero_documento\" maxlength=\"120\" placeholder=\"Ex.: BOLETO-001\"></label>\n  <label>Data de emissão<input name=\"emissao\" type=\"date\" required></label>\n  <label>Vencimento<input name=\"vencimento\" type=\"date\" required></label>\n  <label>Valor (R$)<input name=\"valor\" type=\"number\" min=\"0.01\" step=\"0.01\" required></label>\n  <label style=\"grid-column:1/-1\">Descrição<input name=\"descricao\" minlength=\"2\" maxlength=\"250\" required placeholder=\"Ex.: Serviço de manutenção\"></label>\n  <label style=\"grid-column:1/-1\">Observações<textarea name=\"observacoes\" maxlength=\"2000\" rows=\"2\"></textarea></label>\n  <div style=\"grid-column:1/-1\"><p id=\"ar-invoice-feedback\" class=\"status\" role=\"status\"></p>\n   <div class=\"form-actions\"><button type=\"button\" class=\"btn\" data-ar-close=\"ar-invoice-dialog\">Cancelar</button>\n    <button id=\"ar-invoice-submit\" type=\"submit\" class=\"btn btn-primary\">Salvar boleto</button></div>\n  </div>\n </form></div>\n</dialog>\n<dialog id=\"ar-pay-dialog\" class=\"fin-dialog\" aria-labelledby=\"ar-pay-title\">\n <div class=\"dialog-head\"><div><h2 id=\"ar-pay-title\">Dar baixa no recebimento</h2><p id=\"ar-pay-subtitle\"></p></div><button type=\"button\" class=\"dialog-close\" data-ar-close=\"ar-pay-dialog\" aria-label=\"Fechar\">×</button></div>\n <div class=\"dialog-body\"><form id=\"ar-pay-form\" class=\"fields\">\n  <label>Data do recebimento<input name=\"data\" type=\"date\" required></label>\n  <label>Valor recebido (R$)<input name=\"valor\" type=\"number\" min=\"0.01\" step=\"0.01\" required></label>\n  <label>Meio<select name=\"meio\"><option value=\"boleto\">Boleto</option><option value=\"pix\">PIX</option><option value=\"transferencia\">Transferência</option><option value=\"dinheiro\">Dinheiro</option><option value=\"debito\">Débito</option><option value=\"outro\">Outro</option></select></label>\n  <label>Origem do dinheiro<select name=\"origem\" id=\"ar-pay-origin\">\n    <option value=\"novo\">Registrar nova entrada de caixa</option>\n    <option value=\"existente\">Vincular entrada já registrada no extrato</option>\n   </select></label>\n  <label id=\"ar-existing-label\" style=\"grid-column:1/-1\" hidden>Entrada bancária existente<select name=\"movimento\" id=\"ar-pay-existing\"><option value=\"\">Selecione uma entrada de mesmo valor</option></select><button class=\"btn\" type=\"button\" id=\"ar-pay-refresh\">Atualizar entradas</button></label>\n  <div style=\"grid-column:1/-1\"><p class=\"info-note\">Caso o dinheiro já apareça no extrato bancário importado, escolha <strong>Vincular entrada já registrada</strong>. Não crie um segundo lançamento para o mesmo recebimento.</p>\n   <p id=\"ar-pay-feedback\" class=\"status\" role=\"status\"></p>\n   <div class=\"form-actions\"><button type=\"button\" class=\"btn\" data-ar-close=\"ar-pay-dialog\">Cancelar</button>\n    <button id=\"ar-pay-submit\" class=\"btn btn-primary\" type=\"submit\">Confirmar recebimento</button></div>\n  </div>\n </form></div>\n</dialog>\n<dialog id=\"ar-history-dialog\" class=\"fin-dialog\" aria-labelledby=\"ar-history-title\">\n <div class=\"dialog-head\"><div><h2 id=\"ar-history-title\">Histórico de recebimentos</h2><p>Pagamentos já vinculados ao caixa.</p></div><button type=\"button\" class=\"dialog-close\" data-ar-close=\"ar-history-dialog\" aria-label=\"Fechar\">×</button></div>\n <div class=\"dialog-body\"><div id=\"ar-history-content\"></div><div class=\"form-actions\"><button type=\"button\" class=\"btn\" data-ar-close=\"ar-history-dialog\">Fechar</button></div></div>\n</dialog>");
  $('ar-refresh').addEventListener('click',()=>refresh());
  $('ar-invoice-new').addEventListener('click',()=>invoiceOpen());
  $('ar-client-new').addEventListener('click',()=>clientOpen(false));
@@ -278,10 +310,11 @@ function init(){
  $('ar-pay-origin').addEventListener('change',changePayOrigin);
  $('ar-pay-form').elements.valor.addEventListener('input',movementChoices);
  $('ar-pay-form').elements.data.addEventListener('change',movementChoices);
+ $('ar-pay-refresh').addEventListener('click',refreshPayEntries);
  $('ar-pay-existing').addEventListener('change',()=>{
   const v=state.cash.find(m=>m.id===$('ar-pay-existing').value);
-  if(v?.meio_pagamento && ['boleto','pix','debito','dinheiro','transferencia','outro'].includes(v.meio_pagamento))
-   $('ar-pay-form').elements.meio.value=v.meio_pagamento;
+  if(v){$('ar-pay-form').elements.data.value=v.data_movimento;if(v.meio_pagamento&&['boleto','pix','debito','dinheiro','transferencia','outro'].includes(v.meio_pagamento))$('ar-pay-form').elements.meio.value=v.meio_pagamento;}
+  movementChoices();
  });
  document.querySelectorAll('[data-ar-close]').forEach(b=>b.addEventListener('click',()=>{
   const id=b.dataset.arClose;close(id);
