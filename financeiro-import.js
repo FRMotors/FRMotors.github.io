@@ -111,9 +111,12 @@ function parseOFX(text){
  }
  return {rows:out,meta};
 }
-function pdfLineRows(lines){
- const out=[['Data','Descrição','Valor']],meta=[];
- for(const text of lines){
+function pdfLineRows(lines,kind='banco'){
+ const out=[['Data','Descrição','Valor']],meta=[],checkpoints=[];
+ const isItau=kind==='banco'&&lines.some(s=>/SALDO TOTAL DISPON[IÍ]VEL DIA|SALDO EM CONTA CORRENTE/i.test(s));
+ let balance=null,delta=0,recovered=0;
+ for(let index=0;index<lines.length;index++){
+  const text=lines[index];
   const line=text.replace(/\s+/g,' ').trim();
   const match=line.match(/^(\d{2}[\/\-.]\d{2}(?:[\/\-.]\d{2,4})?|\d{4}-\d{2}-\d{2})\s+(.+)$/);
   if(!match)continue;
@@ -128,12 +131,21 @@ function pdfLineRows(lines){
   // Última quantia continua sendo assumida como valor da operação.
   // Extratos com coluna de saldo devem ser conferidos na prévia.
   const amount=amounts[amounts.length-1];
-  const desc=body.slice(0,amount.index).trim();
+  let desc=body.slice(0,amount.index).trim();
+  const value=numMoney(amount[0]);
+  if(isItau&&/^SALDO ANTERIOR\b/i.test(desc)&&value!==null){balance=Math.round(value*100);delta=0;continue;}
+  if(isItau&&/^SALDO (TOTAL DISPON[IÍ]VEL DIA|EM CONTA CORRENTE)\b/i.test(desc)&&value!==null){const reported=Math.round(value*100);if(balance!==null)checkpoints.push({date:match[1],difference:reported-balance-delta});balance=reported;delta=0;continue;}
+  if(!desc&&isItau&&amounts.length===1){
+   const before=String(lines[index-1]||'').replace(/\s+/g,' ').trim();
+   const after=String(lines[index+1]||'').replace(/\s+/g,' ').trim();
+   if(/^RENDIMENTOS\s+REND PAGO APLIC(?:\s+AUT(?:\s+(?:MAIS|APR))?)?$/i.test(before)&&/^(?:AUT\s+)?(?:MAIS|APR)$/i.test(after)&&value!==null&&value>0){desc=before+' '+after;recovered++;}
+  }
   if(!desc||/^(SALDO|TOTAL|LIMITE)/i.test(desc))continue;
+  if(isItau&&value!==null)delta+=Math.round(value*100);
   out.push([match[1],desc,amount[0].trim()]);
   meta.push({pdf:true});
  }
- return {rows:out,meta};
+ return {rows:out,meta,pdfAudit:isItau?{checkpoints,recovered}:null};
 }
 async function parsePDF(buffer,kind){
  const pdfjs=await import(pdfModule);
@@ -161,7 +173,7 @@ async function parsePDF(buffer,kind){
    lines.push(items.sort((a,b)=>a.x-b.x).map(i=>i.str).join(' '));
   }
  }
- const result=pdfLineRows(lines);
+ const result=pdfLineRows(lines,kind);
  if(result.rows.length<2)throw Error('Não encontrei transações legíveis no PDF. Se for imagem, exporte em CSV ou OFX. PDFs de alguns bancos precisam de um modelo específico.');
  return result;
 }
@@ -322,6 +334,7 @@ async function readFile(){
    const parsed=await parsePDF(buffer,selectedKind());
    current.rows=parsed.rows;current.meta=parsed.meta;current.special=true;
    current.sicoob=parsed.sicoob||null;
+   current.pdfAudit=parsed.pdfAudit||null;
    if(current.sicoob){
      current.year=parsed.year;
      if($('import-year'))$('import-year').value=String(parsed.year);
@@ -345,13 +358,19 @@ async function readFile(){
     $('import-map-tip').textContent='Sicoob Visa Platinum identificado: '+s.compras+' compras ('+v(s.comprasCentavos)+') e '+
       s.encargos+' encargos ('+v(s.encargosCentavos)+'). Subtotal de compras conferido com a fatura. '+
       'Pagamentos de fatura anterior ('+v(Math.abs(s.pagamentosAnterioresCentavos))+') não entram como estornos; saldo total impresso: '+v(s.totalFaturaCentavos)+'.';
-  }else if(ext==='pdf')$('import-map-tip').textContent='PDF experimental: confira atentamente datas, ano e valores, principalmente quando o extrato mostrar uma coluna de saldo.';
+  }else if(ext==='pdf')$('import-map-tip').textContent=current.pdfAudit?pdfAuditMessage(current.pdfAudit):'PDF experimental: confira atentamente datas, ano e valores, principalmente quando o extrato mostrar uma coluna de saldo.';
   else $('import-map-tip').textContent='Confira o formato da data e as colunas. Valores individuais, não saldos ou totais de fatura.';
  }catch(e){
   current=null;showSicoobPayments();$('import-map').classList.add('hidden');$('import-map-empty').classList.remove('hidden');
   $('import-preview-card').hidden=true;
   notice('import-read-status','Não foi possível ler: '+e.message,true);
  }finally{working=false}
+}
+function pdfAuditMessage(a){
+ const differences=a.checkpoints.filter(x=>x.difference!==0);
+ const recovered=a.recovered?' '+a.recovered+' rendimento(s) em linhas quebradas recuperado(s).':'';
+ if(!a.checkpoints.length)return 'Itaú: não foi possível conferir os saldos impressos. Confira o PDF antes de importar.'+recovered;
+ return 'Itaú: '+a.checkpoints.length+' saldo(s) diário(s) conferido(s).'+recovered+(differences.length?' Diferença entre saldo impresso e lançamentos lidos: '+differences.map(x=>x.date+' '+cash(x.difference/100)).join('; ')+'. Revise o extrato. Nenhum ajuste será criado automaticamente.':' Todos os saldos conferem com as linhas lidas.');
 }
 function looksLikeSummary(desc,kind){
  const s=String(desc).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
@@ -419,6 +438,7 @@ function descriptionIdentity(desc){
  if(id)return 'doc:'+id[0].replace(/[^0-9]/g,'');
  return 'texto:'+normalizedBankName(value).replace(/[^a-z0-9]+/g,'');
 }
+function rendimentoKey(item){const desc=item?.desc??item?.descricao;const nature=item?.nature??item?.natureza;const date=item?.date??item?.data_lancamento;const value=Number(item?.valor);return nature==='entrada'&&date&&Number.isFinite(value)&&/^\s*(?:RENDIMENTOS\s+)?REND PAGO APLIC\b/i.test(String(desc||''))?'rend-review|'+String(date).slice(0,10)+'|'+Math.round(value*100):'';}
 function duplicateKey(item){
  const date=item?.date||item?.data_lancamento;
  const nature=item?.nature||item?.natureza;
@@ -447,6 +467,7 @@ async function existingFinancialDuplicates(kind,account){
    if(!key)continue;
    const fileMap=perFile.get(item.importacao_id)||new Map();
    fileMap.set(key,(fileMap.get(key)||0)+1);
+   const rk=kind==='banco'&&/itau|itaú/i.test(account)?rendimentoKey(item):'';if(rk)fileMap.set(rk,(fileMap.get(rk)||0)+1);
    perFile.set(item.importacao_id,fileMap);
   }
  }
@@ -465,10 +486,12 @@ function markRepeatedLines(){
   const seen=(counts.get(key)||0)+1;
   if(key)counts.set(key,seen);
   const duplicate=duplicateCheckReady&&key&&seen<=(duplicateInventory.get(key)||0);
-  const review=duplicateCheckReady&&!duplicate&&Boolean(key)&&seen>1;
+  const rk=selectedKind()==='banco'&&/itau|itaú/i.test($('import-account').value)?rendimentoKey(row):'';
+  const aliasReview=Boolean(rk&&(duplicateInventory.get(rk)||0)>0&&!duplicate);
+  const review=duplicateCheckReady&&!duplicate&&Boolean(key)&&(seen>1||aliasReview);
   const previouslyBlocked=Boolean(row.duplicate||row.reviewSameFile);
   row.duplicate=Boolean(duplicate);
-  row.reviewSameFile=review;
+  row.reviewSameFile=review;row.reviewRendimento=aliasReview;
   if(row.duplicate){row.selected=false}
   else if(review&&!row.userToggled){row.selected=false}
   else if(previouslyBlocked&&!row.userToggled){row.selected=row.defaultSelected}
@@ -543,7 +566,7 @@ function drawPreview(){
   '<td class="money"><input class="import-edit-value" type="text" inputmode="decimal" data-import-value="'+i+'" aria-label="Valor em reais da linha '+r.index+'" value="'+esc(r.rawAmount)+'" title="Corrija o valor antes de importar" /></td>'+
   '<td>'+(r.duplicate?'<span class="import-duplicate-badge" title="Mesmo dia, tipo, valor e identificação da operação, presente em outro arquivo desta conta ou cartão">Repetição bloqueada</span>':
     !duplicateCheckReady?'<span class="import-checking">Verificando...</span>':
-    r.reviewSameFile?'<span class="import-review-badge" title="Operação igual dentro do mesmo arquivo. Confirme manualmente se é uma compra ou transação distinta.">Conferir no PDF</span>':
+    r.reviewSameFile?'<span class="import-review-badge" title="'+(r.reviewRendimento?'Rendimento do mesmo dia e valor encontrado com outra descrição. Confira se é a mesma operação.':'Operação igual dentro do mesmo arquivo. Confirme se é distinta.')+'">Conferir no PDF</span>':
     '<span class="import-new-badge">Sem repetição</span>')+'</td></tr>').join('');
  updateCounts();
 }
@@ -572,6 +595,9 @@ function updateCounts(){
   repeats+' repetição(ões) entre arquivos bloqueada(s); '+review+' ocorrência(s) igual(is) no mesmo PDF desmarcada(s) para conferência. Se forem operações distintas, marque cada uma manualmente.':
   rows.length?'Sem repetições entre arquivos identificadas nesta conta. Confira cada valor antes de salvar.':
   'Nenhuma linha nova selecionada para importar.';
+ if(kindForAudit()&&current?.pdfAudit)$('import-preview-warning').textContent+=' '+pdfAuditMessage(current.pdfAudit);
+}
+function kindForAudit(){return selectedKind()==='banco';
 }
 async function saveImport(){
  if(working)return;
@@ -583,6 +609,7 @@ async function saveImport(){
   const kind=selectedKind(),confirmed=invoiceConfirmation();
   if(kind==='cartao'&&!confirmed)throw Error('Confirme o cartão, o mês e o total impresso da fatura.');
   if(kind!=='cartao'&&!selected.length)throw Error('Nenhum lançamento novo para importar. Os repetidos foram bloqueados.');
+  if(kind==='banco'&&current.pdfAudit&&(!current.pdfAudit.checkpoints.length||current.pdfAudit.checkpoints.some(x=>x.difference!==0))&&!window.confirm(pdfAuditMessage(current.pdfAudit)+'\n\nConfirma que revisou os valores e deseja importar somente os lançamentos comprovados?'))return;
   if(kind==='cartao'&&selected.some(previousInvoicePayment))throw Error('Pagamento anterior não pode ser importado como estorno.');
   if(selected.some(r=>r.valor===null||!Number.isFinite(r.valor)||r.valor<=0))throw Error('Corrija os valores inválidos antes de importar.');
   const invalidLabel=selected.find(row=>importLabelError(row));
@@ -1093,6 +1120,6 @@ function init(){
  updateKind();
 }
 window.frImportUI={refresh,parseCSV,parseOFX,numMoney,dateISO};
-window.frImportUI.__test={invoiceCardKey,invoiceAccountName,previousInvoicePayment};
+window.frImportUI.__test={invoiceCardKey,invoiceAccountName,previousInvoicePayment,pdfLineRows,pdfAuditMessage,rendimentoKey};
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
 })();
