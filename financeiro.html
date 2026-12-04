@@ -250,6 +250,23 @@
 .ag-upcoming-items>.btn span{display:block;overflow-wrap:anywhere;color:var(--muted)}
 @media(max-width:620px){.ag-upcoming-items{grid-template-columns:1fr}}
 .fin-agenda-calendar-note,.fin-agenda-guidance p{font-size:12px;line-height:1.5;color:var(--muted);margin:12px 0 0}
+.ag-monthly-expenses{border-top:1px solid var(--stroke);padding-top:16px;margin-top:16px}
+.ag-expense-summary{display:grid;gap:4px;padding:12px;margin:10px 0;background:rgba(13,131,142,.07);border:1px solid rgba(13,131,142,.25);border-radius:10px}
+.ag-expense-summary>span{font-size:12px;color:var(--muted);text-transform:capitalize}
+.ag-expense-summary>strong{font-size:24px;font-weight:800;font-variant-numeric:tabular-nums;color:var(--ink)}
+.ag-expense-summary>small{font-size:11px;color:var(--muted)}
+.ag-expense-scroll{max-width:100%;overflow-x:auto}
+.ag-expense-table{width:100%;border-collapse:collapse;font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ag-expense-table th,.ag-expense-table td{padding:9px 5px;border-bottom:1px solid var(--stroke);text-align:right}
+.ag-expense-table th:first-child,.ag-expense-table td:first-child{text-align:left}
+.ag-expense-table th{color:var(--muted);font-weight:750}
+.ag-expense-active{background:rgba(13,131,142,.09)}
+.ag-expense-month-btn{border:0;background:transparent;padding:5px 2px;color:var(--ink);font:inherit;font-weight:750;cursor:pointer;text-transform:capitalize;text-align:left}
+.ag-expense-month-btn:hover,.ag-expense-month-btn:focus-visible{text-decoration:underline}
+.ag-expense-undated{display:flex;justify-content:space-between;gap:8px;padding:10px 5px;font-size:11px;color:var(--muted)}
+.ag-expense-undated strong{color:var(--ink);white-space:nowrap}
+.fin-agenda-guidance .ag-expense-note{font-size:11px;margin-top:4px}
+@media(max-width:500px){.ag-expense-table th,.ag-expense-table td{padding:8px 3px;font-size:10px}.ag-expense-summary>strong{font-size:22px}}
 .fin-agenda-filters{display:flex;gap:10px;flex-wrap:wrap}
 .fin-agenda-filters .search-box{flex:2 1 230px}
 .fin-agenda-filters .filter-select{flex:1 1 180px}
@@ -2261,6 +2278,13 @@
     <p>O calendário reúne boletos avulsos, parcelas de compras em boleto, inclusive compras de parcela única, faturas de cartões e contas a receber. O pagamento efetivo continua no Fluxo de Caixa.</p>
     <p>Cada parcela aberta tem seu próprio vencimento. Boletos de meses futuros aparecem no mês correspondente; use <strong>Próximos boletos pendentes</strong> para encontrá-los. Para cartões, informe o vencimento real da fatura quando ainda não estiver cadastrado.</p>
     <p>Clique em um dia para ver seus compromissos. <strong>Dar baixa</strong> abre a conciliação com um pagamento existente; o calendário não gera saídas bancárias nem mostra boletos já conciliados como pendentes.</p>
+    <section id="ag-monthly-expenses" class="ag-monthly-expenses" aria-labelledby="ag-expense-heading">
+     <h3 id="ag-expense-heading">Total a pagar por mês</h3>
+     <div class="ag-expense-summary" aria-live="polite"><span id="ag-expense-month">Aguardando consulta</span><strong id="ag-expense-total">—</strong><small id="ag-expense-detail">Saldo dos compromissos pendentes</small></div>
+     <div class="ag-expense-scroll"><table class="ag-expense-table" aria-label="Despesas pendentes por mês"><thead><tr><th>Mês</th><th>Boletos</th><th>Cartões</th><th>Total</th></tr></thead><tbody id="ag-expense-months"><tr><td colspan="4">Aguardando consulta...</td></tr></tbody></table></div>
+     <div class="ag-expense-undated"><span>Sem vencimento definido</span><strong id="ag-expense-undated">—</strong></div>
+     <p class="ag-expense-note">Saldo ainda a pagar de boletos e faturas, agrupado pelo vencimento. Inclui meses vencidos com pendências. Não inclui recebíveis, valores já quitados nem despesas futuras ainda não cadastradas. Clique no mês para navegar no calendário.</p>
+    </section>
    </div>
   </div>
   <div class="data-toolbar fin-agenda-filters">
@@ -4052,7 +4076,7 @@ init();
 <script src="./financeiro-vinculos-faturas.js?v=20261119layout2" defer></script>
 <script src="./financeiro-faturas-estado-core.js?v=20261201faturaconfirmada1" defer></script>
 <script src="./financeiro-agenda-boletos-core.js?v=20261123boletos1" defer></script>
-<script src="./financeiro-agenda-faturas.js?v=20261126pendencias1" defer></script>
+<script src="./financeiro-agenda-faturas.js?v=20261204totalmes1" defer></script>
 <script src="./financeiro-operacional.js?v=20261118trash1" defer></script>
 <script src="./financeiro-margem-os-core.js?v=20261203os2" defer></script>
 <script src="./financeiro-margem-core.js?v=20261121profit1" defer></script>
