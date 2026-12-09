@@ -221,12 +221,12 @@ function movementChoices(){
  const {available,linked}=matchingEntries(state.cash,state.receipts,value,date);
  const same=available.filter(m=>m.data_movimento===date).length;
  const current=list.value;
- list.replaceChildren(new Option(available.length?'Selecione a entrada correspondente':'Nenhuma entrada disponível com esse valor',''));
+ list.replaceChildren(new Option(available.length?'Selecione a entrada correspondente':'Nenhuma entrada com saldo suficiente',''));
  for(const m of available)list.add(new Option((m.data_movimento===date?'Data informada · ':'Outra data · ')+showDate(m.data_movimento)+' · Entrada '+fmt(m.valor)+' · Disponível '+fmt(availableBalance(m,state.receipts)/100)+' · '+String(m.descricao||'').slice(0,100),m.id));
  if(available.some(m=>m.id===current&&m.data_movimento===date))list.value=current;
  $('ar-pay-submit').disabled=existing&&!list.value;
  if(existing){
-  let message=value===null?'Informe o valor recebido.':available.length?available.length+' entrada(s) com saldo suficiente, '+same+' na data informada. Confira o crédito e selecione a entrada; o restante ficará disponível para outros boletos.':linked.length?'Há '+linked.length+' entrada(s) com esse valor, mas já vinculadas a recebimentos. Confira o histórico.':'Nenhuma entrada confirmada com saldo suficiente foi encontrada nas datas consultadas. Confira o extrato e o valor.';
+  let message=value===null?'Informe o valor recebido.':available.length?available.length+' entrada(s) com saldo suficiente, '+same+' na data informada. Confira o crédito e selecione a entrada; o restante ficará disponível para outros boletos.':linked.length?'Há '+linked.length+' entrada(s) sem saldo suficiente porque já foram vinculadas a recebimentos. Confira o histórico.':'Nenhuma entrada confirmada com saldo suficiente foi encontrada nas datas consultadas. Confira o extrato e o valor.';
   if(available.length&&linked.length)message+=' Outras '+linked.length+' entrada(s) já estão vinculadas.';
   report('ar-pay-feedback',message,!available.length);
  }
@@ -249,6 +249,7 @@ async function savePay(e){
   if(!x.data)throw Error('Informe a data do recebimento.');
   if(x.origem==='existente'){
    const m=state.cash.find(m=>m.id===x.movimento);if(!m||m.data_movimento!==x.data||availableBalance(m,state.receipts)<amount)throw Error('Selecione uma entrada disponível e confira a data e o valor do extrato.');
+   if(availableBalance(m,state.receipts)>amount&&!confirm('Vincular '+fmt(amount/100)+' a esta entrada de '+fmt(m.valor)+'? Restarão '+fmt((availableBalance(m,state.receipts)-amount)/100)+' disponíveis. Confira se o boleto pertence a esse crédito.'))return;
   }
   if(x.origem==='novo'){
    const {available:possible,linked}=matchingEntries(state.cash,state.receipts,amount,x.data);
@@ -299,13 +300,14 @@ function renderGroup(){
  const m=groupMovement(),balance=m?availableBalance(m,state.receipts):0;
  const q=normalizeSearch($('ar-group-bill-search').value);
  const bills=groupOpenBills(),filtered=bills.filter(x=>normalizeSearch([x.fin_receber_clientes?.nome,x.numero_documento,x.descricao,showDate(x.vencimento),priceSearch(groupOutstanding(x)/100)].join(' ')).includes(q));
- const root=$('ar-group-bills');root.innerHTML=filtered.length?filtered.map(x=>{const id=esc(x.id),val=groupItems.get(x.id);return '<div class="ar-group-row"><label class="ar-group-check"><input type="checkbox" data-group-check="'+id+'" '+(val!==undefined?'checked':'')+' '+(!m||groupBusy?'disabled':'')+'><span><strong>'+esc(x.fin_receber_clientes?.nome||'Cliente')+' · '+esc(x.numero_documento||x.descricao)+'</strong><small>Vencimento '+esc(showDate(x.vencimento))+' · Saldo '+fmt(groupOutstanding(x)/100)+'</small></span></label><label class="ar-group-amount">Valor a baixar<input type="number" min="0.01" max="'+(groupOutstanding(x)/100).toFixed(2)+'" step="0.01" data-group-amount="'+id+'" value="'+((val??groupOutstanding(x))/100).toFixed(2)+'" '+(val===undefined||groupBusy?'disabled':'')+'></label></div>';}).join(''):'<p class="info-note">Nenhum boleto pendente encontrado.</p>';
+ const root=$('ar-group-bills');root.innerHTML=filtered.length?filtered.map(x=>{const id=esc(x.id),val=groupItems.get(x.id);return '<div class="ar-group-row"><label class="ar-group-check"><input type="checkbox" data-group-check="'+id+'" '+(val!==undefined?'checked':'')+' '+(!m||groupBusy?'disabled':'')+'><span><strong>'+esc(x.fin_receber_clientes?.nome||'Cliente')+' · '+esc(x.numero_documento||x.descricao)+'</strong><small>Vencimento '+esc(showDate(x.vencimento))+' · Saldo '+fmt(groupOutstanding(x)/100)+'</small></span></label><label class="ar-group-amount">Valor a baixar<input type="number" min="0.01" max="'+(groupOutstanding(x)/100).toFixed(2)+'" step="0.01" data-group-amount="'+id+'" value="'+(val===null?'':((val??groupOutstanding(x))/100).toFixed(2))+'" '+(val===undefined||groupBusy?'disabled':'')+'></label></div>';}).join(''):'<p class="info-note">Nenhum boleto pendente encontrado.</p>';
  $('ar-group-linked').innerHTML=m?state.receipts.filter(r=>r.movimento_id===m.id).map(r=>{const x=state.accounts.find(a=>a.id===r.conta_receber_id);return '<div>'+esc(x?.fin_receber_clientes?.nome||'Cliente')+' · '+esc(x?.numero_documento||x?.descricao||r.conta_receber_id)+' · <strong>'+fmt(r.valor)+'</strong></div>';}).join('')||'Nenhuma baixa vinculada.':'Selecione uma entrada.';
  updateGroupTotals();
 }
 function updateGroupTotals(){
+ for(const id of ['ar-group-movement','ar-group-entry-search','ar-group-bill-search','ar-group-meio','ar-group-close','ar-group-cancel'])$(id).disabled=groupBusy;
  const m=groupMovement(),balance=m?availableBalance(m,state.receipts):0,total=[...groupItems.values()].reduce((s,x)=>s+(Number.isSafeInteger(x)?x:0),0);
- const valid=[...groupItems].every(([id,v])=>Number.isSafeInteger(v)&&v>0&&v<=groupOutstanding(state.accounts.find(x=>x.id===id)||{}));
+ const valid=[...groupItems].every(([id,v])=>{const a=state.accounts.find(x=>x.id===id);return a&&['aberto','parcial'].includes(a.situacao)&&Number.isSafeInteger(v)&&v>0&&v<=groupOutstanding(a);});
  $('ar-group-credit').textContent=m?fmt(m.valor):'—';$('ar-group-available').textContent=m?fmt(balance/100):'—';$('ar-group-selected').textContent=fmt(total/100);$('ar-group-rest').textContent=m?fmt((balance-total)/100):'—';
  $('ar-group-submit').disabled=groupBusy||!groupReady||!m||!groupItems.size||groupItems.size>100||!valid||total<=0||total>balance;
  $('ar-group-suggest').disabled=groupBusy||!groupReady||!m;
@@ -344,7 +346,7 @@ function historyOpen(id){
  if(!x)return;
  const receipts=state.receipts.filter(v=>v.conta_receber_id===id);
  $('ar-history-content').innerHTML=receipts.length?'<div class="table-wrap"><table class="data-table"><thead><tr><th>Data</th><th>Valor</th><th>Meio</th><th>Movimentação</th></tr></thead><tbody>'+
-  receipts.map(r=>'<tr><td>'+esc(showDate(r.recebido_em))+'</td><td>'+fmt(r.valor)+'</td><td>'+esc(r.meio||'Não informado')+'</td><td><code>'+esc(r.movimento_id)+'</code></td></tr>').join('')+
+  receipts.map(r=>{const m=state.cash.find(x=>x.id===r.movimento_id),related=state.receipts.filter(x=>x.movimento_id===r.movimento_id);return '<tr><td>'+esc(showDate(r.recebido_em))+'</td><td>'+fmt(r.valor)+'</td><td>'+esc(r.meio||'Não informado')+'</td><td><small>'+esc(m?.descricao||r.movimento_id)+'</small>'+(m?'<div>Crédito '+fmt(m.valor)+' · restante '+fmt(availableBalance(m,state.receipts)/100)+'</div>':'')+(related.length>1?'<details><summary>'+related.length+' baixas vinculadas</summary>'+related.map(y=>{const a=state.accounts.find(x=>x.id===y.conta_receber_id);return '<div>'+esc(a?.fin_receber_clientes?.nome||'Cliente')+' · '+esc(a?.numero_documento||a?.descricao||y.conta_receber_id)+' · '+fmt(y.valor)+'</div>';}).join('')+'</details>':'')+'</td></tr>';}).join('')+
  '</tbody></table></div>':'<p>Nenhum recebimento confirmado.</p>';
  $('ar-history-title').textContent='Recebimentos · '+(x.numero_documento||x.descricao);
  dialog('ar-history-dialog');
