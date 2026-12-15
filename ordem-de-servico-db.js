@@ -3,20 +3,106 @@
 const db=window.supabase?.createClient('https://rtdndffvbxhrhftqstwx.supabase.co','sb_publishable_GNEnPdYBORFFfjBpBCzwxw_ELB234Ip');
 const get=id=>document.getElementById(id);
 let sessionUser=null,current=null,busy=false,offset=0,baseline='',authVersion=0;
+let draftOwner=null,initialized=false,authPending=true,storageOK=true,applying=false;
+const draftPrefix='frmotors:os:tab-draft:v1:';
+const draftKey=owner=>draftPrefix+(owner||'offline');
+const draftNote=s=>{const node=get('osDraftStatus');if(node&&node.textContent!==s)node.textContent=s;};
 const pageSize=30;
 const status=(s)=>{get('osDbStatus').textContent=s;};
 function snapshot(){return {fields:Object.fromEntries(FIELDS.filter(([id])=>id!=='os').map(([id])=>[id,get(id).value])),fuel:get('fuel').value,services:get('services').value,marks:marks.map(s=>[...s].sort((a,b)=>a-b))};}
 function stamp(){return JSON.stringify([get('os').value,snapshot()]);}
 function dirty(){return stamp()!==baseline;}
-function syncButtons(){get('osSave').disabled=!sessionUser||busy;get('osHistory').disabled=!sessionUser||busy;get('osSearch').disabled=!sessionUser||busy;get('osMore').disabled=!sessionUser||busy;get('clear').disabled=busy;get('form').inert=busy;get('os').readOnly=!!current;get('osSave').textContent=current?'Atualizar O.S.':'Salvar O.S.';}
+function readDraft(owner){
+ try{const raw=sessionStorage.getItem(draftKey(owner));if(!raw)return null;const d=JSON.parse(raw);
+  if(d?.version!==1||d.owner!==owner||!Array.isArray(d.dados?.marks)||!d.dados?.fields||typeof d.baseline!=='string')return null;
+  return d;
+ }catch{storageOK=false;return null;}
+}
+function clearDraft(owner=draftOwner){
+ try{sessionStorage.removeItem(draftKey(owner));}catch{storageOK=false;}
+}
+function persistDraft(){
+ if(!initialized||applying||!dirty())return;
+ try{sessionStorage.setItem(draftKey(draftOwner),JSON.stringify({version:1,owner:draftOwner,number:get('os').value,dados:snapshot(),current,baseline,savedAt:new Date().toISOString()}));
+ storageOK=true;draftNote('Rascunho protegido nesta aba · '+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit',second:'2-digit'})+' · Ainda não salvo no sistema.');
+ }catch{storageOK=false;draftNote('Não foi possível proteger o rascunho neste navegador. Salve a O.S. antes de sair.');}
+}
+function applyData(d,number){
+ applying=true;
+ try{for(const [field] of FIELDS)get(field).value=field==='os'?String(number??''):String(d.fields?.[field]??'');
+ get('fuel').value=String(d.fuel??'');get('services').value=String(d.services??'');
+ marks.forEach((s,i)=>{s.clear();for(const n of Array.isArray(d.marks?.[i])?d.marks[i]:[])if(Number.isInteger(n)&&n>=1&&n<=6)s.add(n);});
+ updateMarks();
+ }finally{applying=false;}
+}
+function restoreDraft(owner){
+ const d=readDraft(owner);
+ if(!d){draftNote(storageOK?'Rascunho automático ativo nesta aba.':'Armazenamento local indisponível. Salve a O.S. antes de sair.');return false;}
+ current=d.current?.id&&typeof d.current.atualizado_em==='string'?d.current:null;
+ applyData(d.dados,d.number);baseline=d.baseline;
+ draftNote('Rascunho recuperado automaticamente. Confira os dados e salve a O.S. no sistema.');return true;
+}
+function hasProtectedDraft(){
+ try{return Array.from({length:sessionStorage.length},(_,i)=>sessionStorage.key(i)).some(k=>k?.startsWith(draftPrefix)&&k!==draftKey(null));}catch{return false;}
+}
+function onDraftChange(){
+ if(!initialized||applying)return;
+ if(dirty())persistDraft();else{clearDraft();draftNote('Sem alterações pendentes. Rascunho automático ativo nesta aba.');}
+}
+
+function syncButtons(){get('osSave').disabled=!sessionUser||busy;get('osHistory').disabled=!sessionUser||busy;get('osSearch').disabled=!sessionUser||busy;get('osMore').disabled=!sessionUser||busy;get('clear').disabled=busy||!initialized;get('form').inert=busy||!initialized;get('os').readOnly=!!current;get('osSave').textContent=current?'Atualizar O.S.':'Salvar O.S.';}
 function setBusy(v){busy=v;syncButtons();}
 function resetState(){current=null;get('os').readOnly=false;baseline=stamp();syncButtons();status(sessionUser?'Nova O.S. • Número em branco = automático.':'Entre no sistema para salvar e consultar O.S.');}
-document.addEventListener('os-cleared',resetState);
+document.addEventListener('os-cleared',()=>{if(!initialized)return;clearDraft();resetState();draftNote('Rascunho descartado. Nova O.S. pronta para preencher.');});
+get('form').addEventListener('input',onDraftChange);get('form').addEventListener('change',onDraftChange);
+document.addEventListener('os-damage-changed',onDraftChange);
+window.addEventListener('pagehide',persistDraft);document.addEventListener('visibilitychange',()=>{if(document.hidden)persistDraft();});
 baseline=stamp();syncButtons();
-window.addEventListener('beforeunload',e=>{if(dirty()){e.preventDefault();e.returnValue='';}});
+window.addEventListener('beforeunload',e=>{if(initialized&&dirty()){persistDraft();e.preventDefault();e.returnValue='';}});
 function msg(error){if(error?.code==='23505')return 'Este número já existe. Abra a O.S. pelo histórico ou use outro número.';if(error?.code==='42501'||error?.status===401)return 'Sem permissão ou sessão expirada. Entre novamente no sistema.';return 'Não foi possível concluir. Confira a conexão e tente novamente.';}
-async function auth(){const v=++authVersion;if(!db){status('Conexão com o banco indisponível. A impressão continua disponível.');return;}try{const {data,error}=await db.auth.getUser();if(v!==authVersion)return;const old=sessionUser;sessionUser=!error&&data.user&&!data.user.is_anonymous?data.user.id:null;if(old&&old!==sessionUser){get('form').reset();marks.forEach(s=>s.clear());updateMarks();get('osRows').replaceChildren();get('osHistoryPanel').hidden=true;resetState();}syncButtons();status(sessionUser?'Conectado • Preencha e salve a O.S.':'Entre no sistema para salvar e consultar O.S.');}catch{sessionUser=null;syncButtons();status('Não foi possível verificar sua sessão. A impressão continua disponível.');}}
-if(db){db.auth.onAuthStateChange(()=>{setTimeout(auth,0);});}auth();
+function activateOwner(owner){
+ if(initialized&&draftOwner===owner)return;
+ if(initialized){persistDraft();applying=true;try{get('form').reset();marks.forEach(s=>s.clear());updateMarks();}finally{applying=false;}
+  current=null;get('osRows').replaceChildren();get('osHistoryPanel').hidden=true;baseline=stamp();}
+ draftOwner=owner;initialized=true;restoreDraft(owner);syncButtons();
+}
+function lockOwner(){
+ if(initialized)persistDraft();
+ applying=true;try{get('form').reset();marks.forEach(s=>s.clear());updateMarks();}finally{applying=false;}
+ current=null;initialized=false;draftOwner=null;baseline=stamp();get('osRows').replaceChildren();get('osHistoryPanel').hidden=true;syncButtons();
+ draftNote('Entre novamente com a mesma conta para recuperar o rascunho desta aba.');
+}
+async function auth(){
+ const v=++authVersion;
+ try{
+  if(!db)throw Error('Banco indisponível');
+  const {data,error}=await db.auth.getUser();if(v!==authVersion)return;
+  if(error)throw error;
+  const user=data.user&&!data.user.is_anonymous?data.user.id:null;
+  sessionUser=user;authPending=false;
+  if(user){
+   // Uma edição offline iniciada sem conta é transferida somente nesta mesma aba.
+   if(initialized&&draftOwner===null&&dirty()&&!readDraft(user)){clearDraft(null);draftOwner=user;persistDraft();}
+   else activateOwner(user);
+   syncButtons();status('Conectado • Preencha e salve a O.S.');
+  }else{
+   if(initialized&&draftOwner!==null)lockOwner();
+   if(!initialized&&!hasProtectedDraft())activateOwner(null);
+   syncButtons();status('Entre no sistema para salvar e consultar O.S.');
+  }
+ }catch{
+  if(v!==authVersion)return;sessionUser=null;authPending=false;
+  // Falha de rede não é troca de usuário: preserve a edição visível e seu rascunho.
+  if(!initialized&&!hasProtectedDraft())activateOwner(null);
+  if(!initialized)draftNote('Rascunho protegido. Restabeleça a conexão e a sessão para recuperar os dados.');
+  syncButtons();status('Sessão indisponível. Os dados digitados permanecem protegidos nesta aba.');
+ }
+}
+if(db){db.auth.onAuthStateChange(event=>{
+ if(event==='SIGNED_OUT'){authVersion++;sessionUser=null;lockOwner();status('Sessão encerrada. Entre novamente para recuperar o rascunho.');return;}
+ setTimeout(auth,0);
+});}auth();
+window.addEventListener('online',()=>auth());
 get('osSave').addEventListener('click',async()=>{
  if(!sessionUser||busy)return;
  const dados=snapshot(),number=get('os').value.trim(),activeUser=sessionUser;
@@ -31,7 +117,7 @@ get('osSave').addEventListener('click',async()=>{
  if(activeUser!==sessionUser)return;
  if(result.error)throw result.error;
  if(!result.data){status('Esta O.S. foi alterada em outro dispositivo. Reabra pelo histórico antes de salvar.');return;}
- current=result.data;get('os').value=String(current.numero);render();baseline=stamp();status('O.S. '+current.numero+' salva no sistema.');
+ current=result.data;get('os').value=String(current.numero);render();baseline=stamp();clearDraft();draftNote('O.S. salva no sistema. Nenhum rascunho pendente.');status('O.S. '+current.numero+' salva no sistema.');
  if(!get('osHistoryPanel').hidden)await loadHistory(true);
  }catch(e){status(msg(e));}finally{setBusy(false);}
 });
@@ -51,6 +137,6 @@ async function history(reset){if(busy||!sessionUser)return;setBusy(true);try{awa
 get('osHistory').addEventListener('click',()=>{const p=get('osHistoryPanel');p.hidden=!p.hidden;if(!p.hidden)history(true);});
 get('osSearch').addEventListener('click',()=>history(true));get('osMore').addEventListener('click',()=>history(false));get('osFind').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();history(true);}});
 async function openRecord(id){if(busy||!sessionUser)return;if(dirty()&&!confirm('Descartar as alterações não salvas e abrir esta O.S.?'))return;setBusy(true);const activeUser=sessionUser;
- try{const {data,error}=await db.from('ordens_servico').select('id,numero,atualizado_em,dados').eq('id',id).single();if(activeUser!==sessionUser)return;if(error)throw error;const d=data.dados||{};for(const [field] of FIELDS){get(field).value=field==='os'?String(data.numero):String(d.fields?.[field]??'');}get('fuel').value=String(d.fuel??'');get('services').value=String(d.services??'');marks.forEach((s,i)=>{s.clear();for(const n of Array.isArray(d.marks?.[i])?d.marks[i]:[]){if(Number.isInteger(n)&&n>=1&&n<=6)s.add(n);}});current={id:data.id,numero:data.numero,atualizado_em:data.atualizado_em};updateMarks();baseline=stamp();status('O.S. '+current.numero+' carregada.');get('osHistoryPanel').hidden=true;
+ try{const {data,error}=await db.from('ordens_servico').select('id,numero,atualizado_em,dados').eq('id',id).single();if(activeUser!==sessionUser)return;if(error)throw error;const d=data.dados||{};applyData(d,data.numero);current={id:data.id,numero:data.numero,atualizado_em:data.atualizado_em};baseline=stamp();clearDraft();draftNote('O.S. carregada. Alterações serão protegidas nesta aba.');status('O.S. '+current.numero+' carregada.');get('osHistoryPanel').hidden=true;
  }catch(e){status(msg(e));}finally{setBusy(false);}}
 })();
