@@ -58,6 +58,22 @@
 .fin-cp-dialog{max-width:640px;width:min(640px,calc(100vw - 20px))}
 .fin-cp-dialog .fin-cp-form{padding:0 18px}
 .fin-cp-dialog textarea{resize:vertical}
+#cp-reverse-dialog{width:min(600px,calc(100vw - 24px));max-width:600px}
+#cp-reverse-dialog .dialog-body{display:grid;gap:12px;padding:24px;box-sizing:border-box;max-height:82dvh;overflow:auto}
+#cp-reverse-dialog .dialog-body>h2,#cp-reverse-dialog .dialog-body>p{margin:0}
+#cp-reverse-dialog #cp-reverse-effect{padding:12px 14px;background:var(--surface-2,#f3f6f8);border:1px solid var(--stroke,#dbe3e9);border-radius:10px;line-height:1.5}
+#cp-reverse-form{display:grid;gap:10px;min-width:0;margin:0}
+#cp-reverse-form>label[for="cp-reverse-reason"]{display:block;font-size:13px;font-weight:650;margin:0}
+#cp-reverse-reason{display:block;box-sizing:border-box;width:100%;min-height:100px;padding:12px;border:1px solid var(--stroke,#ccd6dd);border-radius:9px;font:inherit;background:var(--surface,#fff);color:var(--ink,#172126);resize:vertical;line-height:1.45}
+#cp-reverse-form .cp-reverse-ack-label{display:flex;align-items:flex-start;gap:10px;line-height:1.45;font-size:13px;margin:2px 0}
+#cp-reverse-ack{width:18px;height:18px;flex:0 0 18px;margin:2px 0 0;accent-color:var(--primary,#146787)}
+#cp-reverse-message{margin:0;padding:0;overflow-wrap:anywhere}
+#cp-reverse-message:empty{display:none}
+#cp-reverse-form .form-actions{padding:10px 0 0;margin:0;display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+#cp-reverse-form .form-actions .btn{white-space:normal;min-height:42px}
+#op-pay-target-note{display:block;margin:6px 0 0;line-height:1.45;font-size:12px;color:var(--muted)}
+#op-pay-select:disabled{opacity:1;color:var(--ink);cursor:default}
+@media(max-width:520px){#cp-reverse-dialog .dialog-body{padding:16px}#cp-reverse-form .form-actions .btn{flex:1;min-width:120px}}
 .fin-cp-dialog .form-actions{padding:0 18px 18px}
 .fin-cp-dialog .info-note{padding:8px 18px}
 @media(max-width:760px){.fin-cp-grid{grid-template-columns:repeat(2,minmax(0,1fr));padding:3px 12px 16px;gap:8px}
@@ -1972,7 +1988,7 @@
           <form id="cp-reverse-form">
            <label for="cp-reverse-reason">Justificativa obrigatória (12 a 500 caracteres)</label>
            <textarea id="cp-reverse-reason" rows="3" minlength="12" maxlength="500" required placeholder="Ex.: Baixa registrada no boleto errado."></textarea>
-           <label><input id="cp-reverse-ack" type="checkbox" required> Confirmo que revisei o pagamento e autorizo reabrir o compromisso.</label>
+           <label class="cp-reverse-ack-label" for="cp-reverse-ack"><input id="cp-reverse-ack" type="checkbox" required><span>Confirmo que revisei o pagamento e autorizo reabrir o compromisso.</span></label>
            <p id="cp-reverse-message" class="info-note" role="status" aria-live="polite"></p>
            <div class="form-actions"><button class="btn" type="button" id="cp-reverse-cancel">Cancelar</button><button class="btn btn-primary" type="submit" id="cp-reverse-confirm" disabled>Confirmar estorno / desvinculação</button></div>
           </form></div>
@@ -2079,7 +2095,7 @@
             <div class="dialog-body">
               <div class="fields fin-op-fields">
                 <label style="grid-column:1/-1">Boleto pendente
-                  <select id="op-pay-select" required><option value="">Carregando contas...</option></select>
+                  <select id="op-pay-select" required aria-describedby="op-pay-target-note"><option value="">Carregando contas...</option></select><small id="op-pay-target-note" role="status">Selecione um compromisso.</small>
                 </label>
                 <div class="fin-op-delete-inline" style="grid-column:1/-1">
                   <button type="button" class="btn fin-op-delete-button" id="op-pay-delete" hidden disabled>Excluir boleto selecionado</button>
@@ -4063,7 +4079,7 @@ init();
 <script src="./financeiro-itau-homologacao.js?v=20261126pendencias1" defer></script>
  <script src="./financeiro-contas-homologadas.js?v=20261116abertos2" defer></script>
 <script src="./financeiro-contas-operacionais.js?v=20261126usabilidade1" defer></script>
-<script src="./financeiro-baixas-operacionais.js?v=20261202buscapagamento1" defer></script>
+<script src="./financeiro-baixas-operacionais.js?v=20261215boletocorreto1" defer></script>
 <script src="./financeiro-documentos-status-core.js?v=20261119supplier2" defer></script>
 <script src="./financeiro-documentos-finalidade-core.js?v=20261123finalidade1" defer></script>
 <script src="./financeiro-documentos.js?v=20261123finalidade2" defer></script>
