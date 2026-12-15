@@ -11,6 +11,7 @@ const cents=x=>Math.round(Number(x)*100);
 const write=(id,t)=>{if($(id))$(id).textContent=t};
 let accounts=[],avulsos=[],links=[],importedLinks=[],movements=[],otherUsed=new Set(),testUsed=new Set(),suppliers=new Map();
 let loading=null,busy=false,deleteTarget=null,editingManualId=null;
+let payTarget=null,payOpening=false,payReady=false,payVersion=0;
 const byId=new Map();
 function validAmount(x){const n=Number(x),c=Math.round(n*100);return Number.isFinite(n)&&n>=0&&Number.isSafeInteger(c)&&Math.abs(n*100-c)<.00001?c:null}
 async function allRows(builder,max=15000){
@@ -55,7 +56,9 @@ function optLabel(x){
  return brl(x.valor)+' · '+x.fornecedor+' · '+dateBR(x.vencimento)+' · '+x.origem;
 }
 function chosen(){
- return byId.get($('op-pay-select')?.value)||null;
+ const selected=$('op-pay-select')?.value||'';
+ if(payTarget&&selected!==payTarget)return null;
+ return byId.get(selected)||null;
 }
 function supplierDiscount(doc,bank){
  if(!doc||!bank||!doc.vencimento||bank.data_movimento>doc.vencimento)return null;
@@ -121,7 +124,7 @@ function updateBank({preserve=false}={}){
   (x.source==='extrato'?' · Extrato importado':' · Fluxo homologado')+
   (dayGap(doc,x)>3?' · Data diferente: '+dayGap(doc,x)+' dias':''),x.id));
  $('op-pay-movement').replaceChildren(new Option(doc?'Selecione uma saída já paga':'Selecione primeiro o boleto',''),...opts);
- if(candidates.some(x=>x.id===previous))$('op-pay-movement').value=previous;
+ if(preserve&&candidates.some(x=>x.id===previous))$('op-pay-movement').value=previous;
  write('op-pay-movement-count',doc?
   all.length+' saída(s) disponíveis'+(all.length>limit?' · exibindo as '+limit+' primeiras. Use a busca para localizar outra.':'')+
   ' Pagamentos já vinculados e cópias homologadas ficam ocultos. Use a data do pagamento para conferir todas as saídas daquele dia.':
@@ -181,7 +184,7 @@ function recalc(){
  if($('op-pay-use-fees'))$('op-pay-use-fees').hidden=!(doc&&bank&&neededFees!==null&&neededFees>0&&fees!==neededFees);
  $('op-pay-use-adjust').hidden=!(doc?.tipo==='homologado'&&bank&&
   neededAdjustment!==null&&neededAdjustment!==0&&adjust!==neededAdjustment);
- $('op-pay-confirm').disabled=busy||!correct||!$('op-pay-ack').checked;
+ $('op-pay-confirm').disabled=busy||payOpening||!payReady||!correct||!$('op-pay-ack').checked;
  write('op-pay-real',bank?brl(bank.valor):'—');
  const rule=supplierDiscount(doc,bank);
  const gapNote=doc&&bank&&gap>3?
@@ -291,8 +294,13 @@ async function load(){
   list.replaceChildren(new Option('Selecione um boleto pendente',''));
   if(original.length){const grp=document.createElement('optgroup');grp.label='Contas homologadas';original.forEach(x=>grp.append(x));list.append(grp)}
   if(manual.length){const grp=document.createElement('optgroup');grp.label='Boletos adicionados';manual.forEach(x=>grp.append(x));list.append(grp)}
-  if(due.some(x=>x.tipo+':'+x.id===previously))list.value=previously;
-  updateBank();
+  const wanted=payTarget||previously;
+  list.value=byId.has(wanted)?wanted:'';
+  list.disabled=payOpening||!!payTarget;
+  if($('op-pay-dialog')?.open&&payTarget&&!byId.has(payTarget)){
+   payReady=false;write('op-pay-error','O boleto escolhido não está mais disponível. Feche esta janela e atualize a carteira.');
+  }
+  updateBank({preserve:!payOpening&&!!wanted&&list.value===previously&&!!$('op-pay-dialog')?.open});
   write('op-pay-list-status',due.length+' boletos disponíveis para baixa: '+
    original.length+' da planilha e '+manual.length+' adicionados no aplicativo. '+
    movements.filter(x=>x.source==='fluxo').length+' saídas no Fluxo e '+
@@ -305,14 +313,30 @@ function openDialog(id){
 }
 function closeDialog(id){if($(id)?.open)$(id).close()}
 async function openPay(preselect){
- write('op-pay-error','');
+ if(busy)return;
+ const version=++payVersion;
+ payTarget=typeof preselect==='string'&&preselect?preselect:null;
+ payOpening=true;payReady=false;
+ const list=$('op-pay-select');
+ list.replaceChildren(new Option('Carregando boleto…',''));list.disabled=true;
+ $('op-pay-movement').replaceChildren(new Option('Carregando pagamentos…',''));
+ $('op-pay-movement').disabled=true;$('op-pay-confirm').disabled=true;
+ write('op-pay-error','');write('op-pay-list-status','Conferindo o boleto selecionado…');
+ write('op-pay-target-note',payTarget?'O boleto escolhido na carteira será mantido nesta baixa.':'Selecione o boleto desejado.');
  $('op-pay-ack').checked=false;
  $('op-pay-search').value='';if($('op-pay-date-filter'))$('op-pay-date-filter').value='';
- openDialog('op-pay-dialog');
+ updateBank();if(!$('op-pay-dialog').open)openDialog('op-pay-dialog');
  try{
   await load();
-  if(preselect&&byId.has(preselect)){$('op-pay-select').value=preselect;updateBank()}
- }catch(e){write('op-pay-error','Não foi possível carregar as contas: '+(e.message||e))}
+  if(version!==payVersion||!$('op-pay-dialog').open)return;
+  if(payTarget&&!byId.has(payTarget))throw Error('O boleto selecionado não está mais pendente. Atualize a carteira.');
+  list.value=payTarget||'';
+  if(payTarget&&list.value!==payTarget)throw Error('Não foi possível selecionar o boleto solicitado.');
+  payReady=true;
+  const doc=chosen();
+  write('op-pay-target-note',doc?'Boleto fixado: '+doc.fornecedor+' · vencimento '+dateBR(doc.vencimento)+' · '+brl(doc.valor)+'. Para trocar, feche e escolha outro boleto.':'Selecione o boleto desejado.');
+ }catch(e){if(version===payVersion){payReady=false;list.value='';write('op-pay-error','Não foi possível carregar as contas: '+(e.message||e));}}
+ finally{if(version===payVersion&&$('op-pay-dialog').open){payOpening=false;list.disabled=!payReady||!!payTarget;$('op-pay-movement').disabled=!payReady;updateBank();}}
 }
 function openAdd(){
  $('op-new-form').reset();
@@ -464,12 +488,14 @@ async function confirmDelete(e){
 }
 async function confirmPay(e){
  e.preventDefault();
- if(busy||!recalc()||!$('op-pay-ack').checked)return;
+ if(busy||payOpening||!payReady||!recalc()||!$('op-pay-ack').checked)return;
  const doc=chosen(),payment=movements.find(x=>x.id===$('op-pay-movement').value);
  const discount=validAmount($('op-pay-discount').value),fees=validAmount($('op-pay-fees').value);
  const adjust=signedAmount($('op-pay-adjust').value);
  const reason=String($('op-pay-reason').value||'').trim();
  if(!doc||!payment||discount===null||fees===null||adjust===null)return;
+ if(payTarget&&doc.tipo+':'+doc.id!==payTarget){write('op-pay-error','O boleto não corresponde ao selecionado na carteira.');return;}
+ if(!window.confirm('Confirmar baixa de '+doc.fornecedor+' · vencimento '+dateBR(doc.vencimento)+' · valor original '+brl(doc.valor)+'? Pagamento de '+brl(payment.valor)+' em '+dateBR(payment.data_movimento)+'.'))return;
  busy=true;$('op-pay-confirm').disabled=true;
  try{
   const response=await db.rpc('fin_baixa_operacional_vincular_v2',{
@@ -515,6 +541,7 @@ function init(){
   button.addEventListener('click',()=>openPay().catch(e=>write('op-pay-error',String(e)))));
  document.querySelectorAll('[data-ops-new]').forEach(button=>button.addEventListener('click',openAdd));
  $('op-pay-select')?.addEventListener('change',()=>{
+  if(payOpening||!payReady||payTarget){$('op-pay-select').value=payTarget&&byId.has(payTarget)?payTarget:'';updateBank();return;}
   $('op-pay-ack').checked=false;$('op-pay-search').value='';if($('op-pay-date-filter'))$('op-pay-date-filter').value='';updateBank()
  });
  $('op-pay-search')?.addEventListener('input',()=>{$('op-pay-ack').checked=false;updateBank({preserve:true})});
@@ -561,9 +588,11 @@ function init(){
  $('op-manual-edit-dialog')?.addEventListener('close',()=>{if(!busy)editingManualId=null;});
  document.querySelectorAll('[data-op-close]').forEach(b=>
   b.addEventListener('click',()=>{
-   if(busy&&(b.dataset.opClose==='op-delete-dialog'||b.dataset.opClose==='op-manual-edit-dialog'))return;
+   if(busy&&(b.dataset.opClose==='op-pay-dialog'||b.dataset.opClose==='op-delete-dialog'||b.dataset.opClose==='op-manual-edit-dialog'))return;
    closeDialog(b.dataset.opClose);
   }));
+ $('op-pay-dialog')?.addEventListener('cancel',e=>{if(busy)e.preventDefault();});
+ $('op-pay-dialog')?.addEventListener('close',()=>{payVersion++;payTarget=null;payOpening=false;payReady=false;$('op-pay-ack').checked=false;$('op-pay-confirm').disabled=true;});
  if(!document.querySelector('[data-view-panel="payables"]')?.hidden){
   load().catch(e=>write('op-manual-count','Falha ao carregar boletos: '+(e.message||e)));
  }
