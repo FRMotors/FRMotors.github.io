@@ -8,6 +8,11 @@ const draftPrefix='frmotors:os:tab-draft:v1:';
 const draftKey=owner=>draftPrefix+(owner||'offline');
 const draftNote=s=>{const node=get('osDraftStatus');if(node&&node.textContent!==s)node.textContent=s;};
 const pageSize=30;
+let plateVersion=0,plateTimer=null,plateLoading=false,plateResults=[],plateResultUser=null;
+const normalizePlate=s=>String(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+const validPlate=s=>/^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/.test(s);
+const plateFields=['cliente','contato','cpf','cep','numero','carro','marca','motor','ano','cor'];
+const identityFields=new Set(['contato','cpf','cep','numero']);
 const status=(s)=>{get('osDbStatus').textContent=s;};
 function snapshot(){return {fields:Object.fromEntries(FIELDS.filter(([id])=>id!=='os').map(([id])=>[id,get(id).value])),fuel:get('fuel').value,services:get('services').value,marks:marks.map(s=>[...s].sort((a,b)=>a-b))};}
 function stamp(){return JSON.stringify([get('os').value,snapshot()]);}
@@ -28,7 +33,7 @@ function persistDraft(){
  }catch{storageOK=false;draftNote('Não foi possível proteger o rascunho neste navegador. Salve a O.S. antes de sair.');}
 }
 function applyData(d,number){
- applying=true;
+ resetPlateLookup();applying=true;
  try{for(const [field] of FIELDS)get(field).value=field==='os'?String(number??''):String(d.fields?.[field]??'');
  get('fuel').value=String(d.fuel??'');get('services').value=String(d.services??'');
  marks.forEach((s,i)=>{s.clear();for(const n of Array.isArray(d.marks?.[i])?d.marks[i]:[])if(Number.isInteger(n)&&n>=1&&n<=6)s.add(n);});
@@ -50,10 +55,10 @@ function onDraftChange(){
  if(dirty())persistDraft();else{clearDraft();draftNote('Sem alterações pendentes. Rascunho automático ativo nesta aba.');}
 }
 
-function syncButtons(){get('osSave').disabled=!sessionUser||busy;get('osHistory').disabled=!sessionUser||busy;get('osSearch').disabled=!sessionUser||busy;get('osMore').disabled=!sessionUser||busy;get('clear').disabled=busy||!initialized;get('form').inert=busy||!initialized;get('os').readOnly=!!current;get('osSave').textContent=current?'Atualizar O.S.':'Salvar O.S.';}
-function setBusy(v){busy=v;syncButtons();}
+function syncButtons(){syncPlateButtons();get('osSave').disabled=!sessionUser||busy;get('osHistory').disabled=!sessionUser||busy;get('osSearch').disabled=!sessionUser||busy;get('osMore').disabled=!sessionUser||busy;get('clear').disabled=busy||!initialized;get('form').inert=busy||!initialized;get('os').readOnly=!!current;get('osSave').textContent=current?'Atualizar O.S.':'Salvar O.S.';}
+function setBusy(v){busy=v;if(v)resetPlateLookup();syncButtons();}
 function resetState(){current=null;get('os').readOnly=false;baseline=stamp();syncButtons();status(sessionUser?'Nova O.S. • Número em branco = automático.':'Entre no sistema para salvar e consultar O.S.');}
-document.addEventListener('os-cleared',()=>{if(!initialized)return;clearDraft();resetState();draftNote('Rascunho descartado. Nova O.S. pronta para preencher.');});
+document.addEventListener('os-cleared',()=>{if(!initialized)return;resetPlateLookup();clearDraft();resetState();draftNote('Rascunho descartado. Nova O.S. pronta para preencher.');});
 get('form').addEventListener('input',onDraftChange);get('form').addEventListener('change',onDraftChange);
 document.addEventListener('os-damage-changed',onDraftChange);
 window.addEventListener('pagehide',persistDraft);document.addEventListener('visibilitychange',()=>{if(document.hidden)persistDraft();});
@@ -62,11 +67,13 @@ window.addEventListener('beforeunload',e=>{if(initialized&&dirty()){persistDraft
 function msg(error){if(error?.code==='23505')return 'Este número já existe. Abra a O.S. pelo histórico ou use outro número.';if(error?.code==='42501'||error?.status===401)return 'Sem permissão ou sessão expirada. Entre novamente no sistema.';return 'Não foi possível concluir. Confira a conexão e tente novamente.';}
 function activateOwner(owner){
  if(initialized&&draftOwner===owner)return;
+ resetPlateLookup();
  if(initialized){persistDraft();applying=true;try{get('form').reset();marks.forEach(s=>s.clear());updateMarks();}finally{applying=false;}
   current=null;get('osRows').replaceChildren();get('osHistoryPanel').hidden=true;baseline=stamp();}
  draftOwner=owner;initialized=true;restoreDraft(owner);syncButtons();
 }
 function lockOwner(){
+ resetPlateLookup();
  if(initialized)persistDraft();
  applying=true;try{get('form').reset();marks.forEach(s=>s.clear());updateMarks();}finally{applying=false;}
  current=null;initialized=false;draftOwner=null;baseline=stamp();get('osRows').replaceChildren();get('osHistoryPanel').hidden=true;syncButtons();
@@ -91,7 +98,7 @@ async function auth(){
    syncButtons();status('Entre no sistema para salvar e consultar O.S.');
   }
  }catch{
-  if(v!==authVersion)return;sessionUser=null;authPending=false;
+  if(v!==authVersion)return;sessionUser=null;authPending=false;resetPlateLookup();
   // Falha de rede não é troca de usuário: preserve a edição visível e seu rascunho.
   if(!initialized&&!hasProtectedDraft())activateOwner(null);
   if(!initialized)draftNote('Rascunho protegido. Restabeleça a conexão e a sessão para recuperar os dados.');
@@ -103,6 +110,81 @@ if(db){db.auth.onAuthStateChange(event=>{
  setTimeout(auth,0);
 });}auth();
 window.addEventListener('online',()=>auth());
+function plateMessage(s){const n=get('osPlateStatus');if(n)n.textContent=s;}
+function syncPlateButtons(){
+ const b=get('osPlateSearch');if(b)b.disabled=!sessionUser||busy||!initialized||plateLoading||!validPlate(normalizePlate(get('placa').value));
+ const panel=get('osPlateResults');if(panel)panel.querySelectorAll('button').forEach(b=>b.disabled=!sessionUser||busy||!initialized||plateLoading);
+}
+function resetPlateLookup(){
+ plateVersion++;clearTimeout(plateTimer);plateTimer=null;plateLoading=false;plateResults=[];plateResultUser=null;
+ const panel=get('osPlateResults');if(panel){panel.replaceChildren();panel.hidden=true;}
+ plateMessage('');syncPlateButtons();
+}
+function plateNode(tag,text,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e;}
+function fmtVisit(s){return /^\d{4}-\d{2}-\d{2}$/.test(String(s||''))?s.split('-').reverse().join('/'):'Data não informada';}
+function comparableName(s){return String(s||'').trim().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ').toUpperCase();}
+function planPlateFill(row,existing){
+ const changes={},skipped=[];
+ const name=comparableName(existing.cliente),prior=comparableName(row.cliente);
+ const sameOwner=!name||!!prior&&name===prior;
+ for(const key of plateFields){
+  const value=String(row[key]??'').trim();
+  if(!value)continue;
+  if(identityFields.has(key)&&(!prior||!sameOwner)){skipped.push(key);continue;}
+  if(String(existing[key]??'').trim()){if(comparableName(existing[key])!==comparableName(value))skipped.push(key);continue;}
+  changes[key]=value.toLocaleUpperCase('pt-BR');
+ }
+ return {changes,skipped};
+}
+function fillPlate(row){
+ if(!sessionUser||busy||!initialized||plateResultUser!==sessionUser||!plateResults.includes(row)||normalizePlate(get('placa').value)!==row.placa)return;
+ const existing=Object.fromEntries(plateFields.map(id=>[id,get(id).value]));
+ const {changes,skipped}=planPlateFill(row,existing);
+ const ids=Object.keys(changes);
+ if(!ids.length){plateMessage('Nenhum campo vazio disponível para preencher. Confira os dados manualmente.');return;}
+ if(!confirm('Utilizar os dados de '+(row.cliente||'cliente não informado')+' · '+row.placa+'? Confirme se o veículo e o proprietário são os mesmos. Somente campos vazios serão preenchidos.'))return;
+ for(const [id,value] of Object.entries(changes)){const node=get(id);node.value=value.slice(0,node.maxLength>0?node.maxLength:100);}
+ get('placa').value=row.placa;
+ render();onDraftChange();
+ resetPlateLookup();
+ plateMessage(ids.length+' campo(s) preenchido(s). '+(skipped.length?'Dados existentes ou de proprietário diferente foram preservados. ':'')+'Confira a quilometragem atual e a identificação do cliente.');
+}
+function renderPlateResults(){
+ const root=get('osPlateResults');if(!root)return;
+ root.replaceChildren();root.hidden=!plateResults.length;
+ for(let i=0;i<plateResults.length;i++){
+  const r=plateResults[i],box=plateNode('article',null,'os-plate-result');
+  const meta=plateNode('small',r.fonte+' · O.S. '+(r.referencia||'não informada')+' · '+fmtVisit(r.data_visita));
+  const title=plateNode('strong',[r.marca,r.carro].filter(Boolean).join(' · ')||'Veículo sem descrição');
+  const client=plateNode('span',r.cliente||'Cliente não informado');
+  const km=plateNode('small','Último KM neste registro: '+(r.km_anterior||'não informado'));
+  const button=plateNode('button','Preencher campos vazios','btn');button.type='button';button.onclick=()=>fillPlate(r);
+  if(i===0)box.append(plateNode('small','Registro mais recente','os-plate-recent'));
+  box.append(meta,title,client,km,button);root.append(box);
+ }
+ syncPlateButtons();
+}
+async function lookupPlate(){
+ clearTimeout(plateTimer);plateTimer=null;
+ if(!sessionUser||busy||!initialized||!get('osPlateResults'))return;
+ const plate=normalizePlate(get('placa').value);
+ if(!validPlate(plate)){resetPlateLookup();plateMessage('Informe uma placa completa (ABC1234 ou ABC1D23).');return;}
+ resetPlateLookup();const v=plateVersion,user=sessionUser,record=current?.id||null;plateLoading=true;syncPlateButtons();plateMessage('Consultando histórico pela placa…');
+ try{
+  const {data,error}=await db.rpc('os_buscar_placa',{p_placa:plate,p_excluir:record});
+  if(v!==plateVersion||sessionUser!==user||normalizePlate(get('placa').value)!==plate||record!==(current?.id||null))return;
+  if(error)throw error;
+  plateResults=(data||[]).filter(r=>r.placa===plate);plateResultUser=user;
+  renderPlateResults();plateMessage(plateResults.length?'Confira o proprietário e escolha o registro. Os campos já preenchidos serão preservados.':'Nenhum histórico localizado para esta placa. Continue o cadastro manual.');
+ }catch(e){if(v===plateVersion)plateMessage('Não foi possível consultar a placa. Confira a sessão e a conexão e tente novamente.');}
+ finally{if(v===plateVersion){plateLoading=false;syncPlateButtons();}}
+}
+get('osPlateSearch')?.addEventListener('click',lookupPlate);
+get('placa').addEventListener('input',()=>{
+ resetPlateLookup();
+ if(sessionUser&&initialized&&!busy&&validPlate(normalizePlate(get('placa').value)))plateTimer=setTimeout(lookupPlate,450);
+});
+get('placa').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();lookupPlate();}});
 get('osSave').addEventListener('click',async()=>{
  if(!sessionUser||busy)return;
  const dados=snapshot(),number=get('os').value.trim(),activeUser=sessionUser;
