@@ -33,7 +33,7 @@ function persistDraft(){
  }catch{storageOK=false;draftNote('Não foi possível proteger o rascunho neste navegador. Salve a O.S. antes de sair.');}
 }
 function applyData(d,number){
- resetPlateLookup();applying=true;
+ resetVehicleImport();resetPlateLookup();applying=true;
  try{for(const [field] of FIELDS)get(field).value=field==='os'?String(number??''):String(d.fields?.[field]??'');
  get('fuel').value=String(d.fuel??'');get('services').value=String(d.services??'');
  marks.forEach((s,i)=>{s.clear();for(const n of Array.isArray(d.marks?.[i])?d.marks[i]:[])if(Number.isInteger(n)&&n>=1&&n<=6)s.add(n);});
@@ -56,9 +56,9 @@ function onDraftChange(){
 }
 
 function syncButtons(){syncPlateButtons();get('osSave').disabled=!sessionUser||busy;get('osHistory').disabled=!sessionUser||busy;get('osSearch').disabled=!sessionUser||busy;get('osMore').disabled=!sessionUser||busy;get('clear').disabled=busy||!initialized;get('form').inert=busy||!initialized;get('os').readOnly=!!current;get('osSave').textContent=current?'Atualizar O.S.':'Salvar O.S.';}
-function setBusy(v){busy=v;if(v)resetPlateLookup();syncButtons();}
+function setBusy(v){busy=v;if(v){resetVehicleImport();resetPlateLookup();}syncButtons();}
 function resetState(){current=null;get('os').readOnly=false;baseline=stamp();syncButtons();status(sessionUser?'Nova O.S. • Número em branco = automático.':'Entre no sistema para salvar e consultar O.S.');}
-document.addEventListener('os-cleared',()=>{if(!initialized)return;resetPlateLookup();clearDraft();resetState();draftNote('Rascunho descartado. Nova O.S. pronta para preencher.');});
+document.addEventListener('os-cleared',()=>{if(!initialized)return;resetVehicleImport();resetPlateLookup();clearDraft();resetState();draftNote('Rascunho descartado. Nova O.S. pronta para preencher.');});
 get('form').addEventListener('input',onDraftChange);get('form').addEventListener('change',onDraftChange);
 document.addEventListener('os-damage-changed',onDraftChange);
 window.addEventListener('pagehide',persistDraft);document.addEventListener('visibilitychange',()=>{if(document.hidden)persistDraft();});
@@ -67,13 +67,13 @@ window.addEventListener('beforeunload',e=>{if(initialized&&dirty()){persistDraft
 function msg(error){if(error?.code==='23505')return 'Este número já existe. Abra a O.S. pelo histórico ou use outro número.';if(error?.code==='42501'||error?.status===401)return 'Sem permissão ou sessão expirada. Entre novamente no sistema.';return 'Não foi possível concluir. Confira a conexão e tente novamente.';}
 function activateOwner(owner){
  if(initialized&&draftOwner===owner)return;
- resetPlateLookup();
+ resetVehicleImport();resetPlateLookup();
  if(initialized){persistDraft();applying=true;try{get('form').reset();marks.forEach(s=>s.clear());updateMarks();}finally{applying=false;}
   current=null;get('osRows').replaceChildren();get('osHistoryPanel').hidden=true;baseline=stamp();}
  draftOwner=owner;initialized=true;restoreDraft(owner);syncButtons();
 }
 function lockOwner(){
- resetPlateLookup();
+ resetVehicleImport();resetPlateLookup();
  if(initialized)persistDraft();
  applying=true;try{get('form').reset();marks.forEach(s=>s.clear());updateMarks();}finally{applying=false;}
  current=null;initialized=false;draftOwner=null;baseline=stamp();get('osRows').replaceChildren();get('osHistoryPanel').hidden=true;syncButtons();
@@ -185,6 +185,91 @@ get('placa').addEventListener('input',()=>{
  if(sessionUser&&initialized&&!busy&&validPlate(normalizePlate(get('placa').value)))plateTimer=setTimeout(lookupPlate,450);
 });
 get('placa').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();lookupPlate();}});
+
+const importLabels={placa:'Placa',marca:'Marca',carro:'Modelo',ano:'Ano',motor:'Motor',cor:'Cor'};
+function parseVehicleText(raw){
+ const aliases={
+ 'PLACA':'placa','MARCA':'marca','MODELO':'carro','MARCA/MODELO':'combined','MARCA / MODELO':'combined','MARCA E MODELO':'combined','VEICULO':'combined','VERSAO':'versao','ANO':'ano','ANO/MODELO':'ano','ANO DE FABRICACAO':'fab','ANO FABRICACAO':'fab','ANO FAB':'fab','ANO MODELO':'modelYear','ANO DE MODELO':'modelYear','COR':'cor','COR PREDOMINANTE':'cor','MOTOR':'motor','MOTORIZACAO':'motor',
+ 'COMBUSTIVEL':'ignore','CHASSI':'ignore','RENAVAM':'ignore','FIPE':'ignore','VALOR FIPE':'ignore','CODIGO FIPE':'ignore','COD FIPE':'ignore','VALOR':'ignore','MUNICIPIO':'ignore','CIDADE':'ignore','UF':'ignore','ESTADO':'ignore','TIPO':'ignore','ESPECIE':'ignore','CATEGORIA':'ignore','PROCEDENCIA':'ignore','SITUACAO':'ignore','POTENCIA':'ignore','CILINDRADA':'ignore','PROPRIETARIO':'ignore','CPF':'ignore','CNPJ':'ignore','KM':'ignore','QUILOMETRAGEM':'ignore','DATA DA CONSULTA':'ignore'};
+ const text=String(raw||'').slice(0,12000).replace(/\r\n?/g,'\n').replace(/\u00a0/g,' ').normalize('NFC');
+ const norm=text.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase();
+ const labels=Object.keys(aliases).sort((a,b)=>b.length-a.length).join('|');
+ const re=new RegExp('(?:^|[\\s;|])('+labels+')[ \\t]*(?:[:：=][ \\t]*|[ \\t]+[-–][ \\t]+|\\n|\\t+)','g');
+ const matches=[...norm.matchAll(re)], values={},conflicts=new Set();
+ for(let i=0;i<matches.length;i++){
+  const m=matches[i],key=aliases[m[1]];if(key==='ignore')continue;
+  let v=text.slice(m.index+m[0].length,matches[i+1]?.index??text.length).split(/[\n;|]/).map(s=>s.trim()).find(Boolean)||'';
+  v=v.replace(/^[•·\s]+|[•·\s]+$/g,'').trim();
+  if(!v||v.length>100||/^(?:N\/?A|N[AÃ]O INFORMADO|N[AÃ]O DISPON[IÍ]VEL|SEM INFORMA[CÇ][AÃ]O|[-–]+)$/i.test(v))continue;
+  if(key==='placa'){v=normalizePlate(v);if(!validPlate(v))continue;}
+  if(['ano','fab','modelYear'].includes(key)){const years=v.match(/\b(?:19|20)\d{2}\b/g)||[];if(!years.length||years.length>2)continue;v=years.join('/');}
+  v=v.toLocaleUpperCase('pt-BR');
+  if(values[key]&&values[key]!==v)conflicts.add(key);else values[key]=v;
+ }
+ for(const key of conflicts)delete values[key];
+ const out={};for(const k of ['placa','marca','carro','motor','cor'])if(values[k])out[k]=values[k];
+ if(!out.carro&&values.combined){out.carro=values.combined;if(out.marca&&out.carro.startsWith(out.marca+' '))out.carro=out.carro.slice(out.marca.length+1).trim();}
+ if(!out.carro&&values.versao)out.carro=values.versao;
+ if(values.fab&&values.modelYear)out.ano=values.fab===values.modelYear?values.fab:values.fab+'/'+values.modelYear;
+ else if(values.ano)out.ano=values.ano;
+ else if(values.modelYear||values.fab)out.ano=values.modelYear||values.fab;
+ return {fields:out,ambiguous:conflicts.size>0,plateConflict:conflicts.has('placa')};
+}
+function planVehicleImport(fields,existing){
+ const imported=fields.placa||'',present=normalizePlate(existing.placa);
+ if(imported&&present&&imported!==present)return {mismatch:true,changes:{},skipped:[]};
+ const changes={},skipped=[];
+ for(const key of Object.keys(importLabels)){
+  const v=String(fields[key]||'').trim();if(!v)continue;
+  const old=String(existing[key]||'').trim();
+  if(old){if((key==='placa'?normalizePlate(old):comparableName(old))!==(key==='placa'?normalizePlate(v):comparableName(v)))skipped.push(key);continue;}
+  changes[key]=v;
+ }
+ return {mismatch:false,changes,skipped};
+}
+let importPlan=null;
+function resetVehicleImport(){
+ importPlan=null;
+ const panel=get('osImportPanel'),toggle=get('osImportToggle'),raw=get('osImportText'),result=get('osImportResult'),note=get('osImportStatus'),apply=get('osImportApply');
+ if(panel)panel.hidden=true;if(toggle)toggle.setAttribute('aria-expanded','false');if(raw)raw.value='';if(result)result.replaceChildren();if(note)note.textContent='';if(apply)apply.disabled=true;
+}
+function currentVehicleFields(){return Object.fromEntries(Object.keys(importLabels).map(k=>[k,get(k).value]));}
+function reviewVehicleImport(){
+ if(!initialized||busy)return;
+ const parsed=parseVehicleText(get('osImportText').value);
+ const result=get('osImportResult'),note=get('osImportStatus'),apply=get('osImportApply');
+ result.replaceChildren();importPlan=null;apply.disabled=true;
+ if(parsed.plateConflict){note.textContent='O texto contém placas diferentes. Confira e cole os dados de apenas um veículo.';return;}
+ if(!Object.keys(parsed.fields).length){note.textContent='Não reconheci campos. Cole dados com rótulos como Marca: …, Modelo: …, Ano: … e Cor: ….';return;}
+ const plan=planVehicleImport(parsed.fields,currentVehicleFields());
+ if(plan.mismatch){note.textContent='A placa copiada é diferente da placa da O.S. Confira antes de importar.';return;}
+ for(const [key,v] of Object.entries(parsed.fields)){
+  const row=plateNode('div',null,'os-import-field');
+  row.append(plateNode('strong',importLabels[key]),plateNode('span',v),plateNode('small',key in plan.changes?'Preencher':plan.skipped.includes(key)?'Campo existente mantido':'Já preenchido'));
+  result.append(row);
+ }
+ note.textContent=(parsed.ambiguous?'Rótulos com valores divergentes foram ignorados. ':'')+(Object.keys(plan.changes).length?'Confira os dados identificados. Somente os campos vazios serão preenchidos.':'Não há campos vazios para preencher.');
+ importPlan={raw:get('osImportText').value,fields:parsed.fields,existing:JSON.stringify(currentVehicleFields())};
+ apply.disabled=!Object.keys(plan.changes).length;
+}
+function applyVehicleImport(){
+ if(!initialized||busy||!importPlan)return;
+ if(importPlan.raw!==get('osImportText').value||importPlan.existing!==JSON.stringify(currentVehicleFields())){reviewVehicleImport();return;}
+ const plan=planVehicleImport(importPlan.fields,currentVehicleFields());
+ if(plan.mismatch||!Object.keys(plan.changes).length)return;
+ for(const [key,v] of Object.entries(plan.changes)){const n=get(key);n.value=v.slice(0,n.maxLength>0?n.maxLength:100);}
+ render();onDraftChange();const added=Object.keys(plan.changes).length;
+ resetVehicleImport();resetPlateLookup();plateMessage(added+' campo(s) importado(s). Confira os dados do veículo.');
+}
+get('osImportToggle')?.addEventListener('click',()=>{
+ if(!initialized||busy)return;
+ const panel=get('osImportPanel');if(!panel.hidden){resetVehicleImport();return;}
+ panel.hidden=false;get('osImportToggle').setAttribute('aria-expanded','true');get('osImportText').focus();
+});
+get('osImportReview')?.addEventListener('click',reviewVehicleImport);
+get('osImportApply')?.addEventListener('click',applyVehicleImport);
+get('osImportText')?.addEventListener('input',()=>{importPlan=null;get('osImportApply').disabled=true;get('osImportResult').replaceChildren();get('osImportStatus').textContent='';});
+
 get('osSave').addEventListener('click',async()=>{
  if(!sessionUser||busy)return;
  const dados=snapshot(),number=get('os').value.trim(),activeUser=sessionUser;
