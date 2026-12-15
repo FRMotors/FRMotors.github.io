@@ -9,6 +9,7 @@ const draftKey=owner=>draftPrefix+(owner||'offline');
 const draftNote=s=>{const node=get('osDraftStatus');if(node&&node.textContent!==s)node.textContent=s;};
 const pageSize=30;
 let plateVersion=0,plateTimer=null,plateLoading=false,plateResults=[],plateResultUser=null;
+let importPlan=null;
 const normalizePlate=s=>String(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
 const validPlate=s=>/^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/.test(s);
 const plateFields=['cliente','contato','cpf','cep','numero','carro','marca','motor','ano','cor'];
@@ -227,7 +228,6 @@ function planVehicleImport(fields,existing){
  }
  return {mismatch:false,changes,skipped};
 }
-let importPlan=null;
 function resetVehicleImport(){
  importPlan=null;
  const panel=get('osImportPanel'),toggle=get('osImportToggle'),raw=get('osImportText'),result=get('osImportResult'),note=get('osImportStatus'),apply=get('osImportApply');
