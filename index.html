@@ -427,9 +427,9 @@
   .sheet-head-actions{
     width:100%;
     display:grid !important;
-    grid-template-columns:repeat(3,minmax(0,1fr)) !important;
+    grid-template-columns:repeat(2,minmax(0,1fr)) !important;
     gap:8px !important;
-    align-items:center !important;
+    align-items:stretch !important;
   }
   .sheet-head-actions .os-number{
     order:-1;
@@ -450,11 +450,14 @@
   .sheet-head-actions .inactive-btn{
     width:100% !important;
     min-width:0 !important;
+    min-height:46px !important;
+    display:flex;
+    align-items:center !important;
     justify-content:center !important;
     text-align:center !important;
     padding-left:7px!important;
     padding-right:7px!important;
-    font-size:11px!important;
+    font-size:12px!important;
     white-space:normal!important;
     line-height:1.15!important;
   }
