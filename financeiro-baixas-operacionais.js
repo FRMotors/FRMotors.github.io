@@ -370,8 +370,10 @@ async function createManual(e){
  }catch(e){write('op-new-status','Não foi possível salvar boleto: '+(e.message||e))}
  finally{busy=false;$('op-new-submit').disabled=false}
 }
-function openEdit(id){
- if(busy)return;
+async function openEdit(id){
+ if(busy||$('op-manual-edit-dialog')?.open)return;
+ try{await load()}catch(e){window.frFinanceUI?.showToast?.('Não foi possível consultar o boleto: '+(e.message||e),true);return;}
+ if(busy||$('op-manual-edit-dialog')?.open)return;
  const doc=avulsos.find(x=>x.id===id);
  if(!doc){
   window.frFinanceUI?.showToast('Boleto não encontrado. Atualize a carteira.',true);return;
