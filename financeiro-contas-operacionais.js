@@ -245,7 +245,8 @@ async function refresh(){
  try{await loading}finally{loading=null}
 }
 function openEdit(id){
- const r=all.find(x=>x.id===id);if(!r)return;
+ if(busy||$('cp-edit-dialog')?.open)return;
+ const r=all.find(x=>x.id===id&&x.registro_tipo==='planilha');if(!r){window.frFinanceUI?.showToast?.('Boleto não encontrado. Atualize a carteira.',true);return;}
  editing=id;
  set('cp-edit-title','Editar compromisso · '+r.fornecedor_nome);
  set('cp-edit-source','Origem: ABERTOS FLUXO, linha '+r.linha_excel+
@@ -277,8 +278,9 @@ async function saveEdit(event){
   });
   if(error)throw error;
   $('cp-edit-dialog')?.close?.();editing=null;
-  await refresh();
+  await Promise.allSettled([refresh(),window.frInvoicesAgendaUI?.refresh?.(),window.frDeadlinesUI?.refresh?.(),window.frBoletoUI?.refresh?.(),window.frForecastUI?.refresh?.()]);
   set('cp-load-status','Alteração salva com auditoria, sem modificar a planilha original ou o caixa.');
+  window.frFinanceUI?.showToast?.('Boleto atualizado com auditoria, sem alterar o caixa.');
  }catch(e){set('cp-edit-message','Não foi possível salvar: '+(e.message||e));}
  finally{busy=false;$('cp-save').disabled=false}
 }
@@ -379,6 +381,7 @@ async function showSelection(status='todos',recordId=null){
 }
 function init(){
  if(!$('cp-rows'))return;
+ const app=$('app'),editDialog=$('cp-edit-dialog');if(app&&editDialog&&editDialog.parentElement!==app)app.appendChild(editDialog);
  $('cp-show-undated')?.addEventListener('click',showUndated);
  $('cp-show-paid')?.addEventListener('click',()=>showSelection('conciliado'));
  $('cp-clear-filters')?.addEventListener('click',()=>showSelection());
@@ -412,8 +415,10 @@ function init(){
  $('cp-reverse-history')?.addEventListener('toggle',()=>{if($('cp-reverse-history').open)refreshReversals()});
  $('cp-reverse-history-refresh')?.addEventListener('click',refreshReversals);
  $('cp-edit-form')?.addEventListener('submit',saveEdit);
- $('cp-edit-cancel')?.addEventListener('click',()=>$('cp-edit-dialog')?.close?.());
+ $('cp-edit-cancel')?.addEventListener('click',()=>{if(!busy)$('cp-edit-dialog')?.close?.()});
+ $('cp-edit-dialog')?.addEventListener('cancel',e=>{if(busy)e.preventDefault()});
+ $('cp-edit-dialog')?.addEventListener('close',()=>{if(!busy)editing=null;});
 }
-window.frOperationalPayablesUI={refresh,sync,focusRecord:id=>showSelection('todos',id)};
+window.frOperationalPayablesUI={refresh,sync,focusRecord:id=>showSelection('todos',id),openEdit:async id=>{if(busy)return;await refresh();const r=all.find(x=>x.id===id&&x.registro_tipo==='planilha');if(!loaded||!r)throw Error('Boleto não encontrado na carteira ativa.');if(r.situacao!=='aberto'||cashLinks.has(id))throw Error('Boleto já baixado. Atualize a agenda.');openEdit(id);}};
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
 })();
