@@ -155,8 +155,8 @@ function render(){
    f.origin==='parcela'?
     '<button type="button" class="btn" data-ag-show-parcel="'+esc(f.id)+'">Ver parcela</button>'+
     '<button type="button" class="btn btn-teal" data-pay-id="'+esc(f.id)+'">Dar baixa da parcela</button>':
-   (f.origin==='avulso'?
-    '<button type="button" class="btn" data-ag-bill-edit="'+esc(f.id)+'">Editar boleto</button>':'')+
+   (f.origin==='avulso'||f.origin==='conta'?
+    '<button type="button" class="btn" data-ag-bill-edit="'+esc(f.id)+'" data-ag-bill-origin="'+esc(f.origin)+'">Editar boleto</button>':'')+
    '<button type="button" class="btn btn-teal" data-ag-bill-pay="'+esc(f.agendaId)+'">Dar baixa</button>';
   return '<tr id="ag-row-'+esc(f.agendaId)+'" tabindex="-1">'+
    '<td><strong>'+esc(f.title)+'</strong>'+badge+
@@ -449,8 +449,11 @@ function init(){
    window.frFinanceUI?.selectView?.('receivables');
    window.frReceberUI?.focusRecord?.(receive.dataset.agReceive);
   }else if(billEdit){
-   if(typeof window.frBoletoUI?.openEdit==='function')window.frBoletoUI.openEdit(billEdit.dataset.agBillEdit);
-   else out('ag-status','Não foi possível abrir a edição do boleto. Atualize a página.');
+   const id=billEdit.dataset.agBillEdit,origin=billEdit.dataset.agBillOrigin;
+   const ui=origin==='conta'?window.frOperationalPayablesUI:window.frBoletoUI;
+   if(typeof ui?.openEdit==='function'){
+    Promise.resolve(ui.openEdit(id)).catch(error=>out('ag-status','Não foi possível abrir a edição: '+(error.message||error)));
+   }else out('ag-status','Não foi possível abrir a edição do boleto. Atualize a página.');
   }else if(billPay){
    if(typeof window.frBoletoUI?.openPay==='function'){
     window.frBoletoUI.openPay(billPay.dataset.agBillPay).catch(error=>{
