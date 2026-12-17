@@ -434,7 +434,7 @@ function setup(){
  });
  document.addEventListener('click',e=>{
   const p=e.target.closest('[data-pay-id]');
-  if(p){selectView('payables');openModal('pay');if(byId('pay-installment'))byId('pay-installment').value=p.dataset.payId;if(typeof refreshPaymentSuggestion==='function')refreshPaymentSuggestion()}
+  if(p){selectView('payables');openModal('pay');if(typeof openPaymentParcel==='function')openPaymentParcel(p.dataset.payId);else{if(byId('pay-installment'))byId('pay-installment').value=p.dataset.payId;if(typeof refreshPaymentSuggestion==='function')refreshPaymentSuggestion()}}
  });
  window.addEventListener('pagehide',rememberViewport);
  const params=new URLSearchParams(window.location.search);
