@@ -3633,7 +3633,7 @@
             <label>Desconto aplicado (R$)<input id="pay-discount" type="number" min="0" step="0.01" value="0" required></label>
             <label>Juros e multas (R$)<input id="pay-fees" type="number" min="0" step="0.01" value="0" required></label>
             <label>Valor efetivamente pago (R$)<input id="pay-amount" type="number" min="0.01" step="0.01" required aria-describedby="pay-hint"><small>Se o valor for maior, a diferença será preenchida em juros e multas. Confira antes de confirmar.</small></label>
-            <div style="grid-column:1/-1"><label>Pagamento já homologado no banco (opcional)<select id="pay-bank"><option value="">Baixa manual (sem vínculo bancário)</option></select></label><button type="button" class="btn" id="pay-bank-search">Buscar saída bancária pela data e valor</button><p id="pay-bank-status" class="form-note" role="status">Se já consta no banco, selecione a saída em vez de criar outra.</p></div>
+            <div style="grid-column:1/-1"><label>Pagamento já homologado no banco (opcional)<select id="pay-bank"><option value="">Baixa manual (sem vínculo bancário)</option></select></label><button type="button" class="btn" id="pay-bank-search">Buscar saída bancária (data e dias próximos)</button><p id="pay-bank-status" class="form-note" role="status">Se já consta no banco, selecione a saída em vez de criar outra.</p></div>
             <label>Meio<select id="pay-method" required><option value="boleto">Boleto</option><option value="pix">PIX</option><option value="debito">Débito</option><option value="transferencia">Transferência</option><option value="dinheiro">Dinheiro</option><option value="outro">Outro</option></select></label>
             <div style="grid-column:1/-1"><p class="form-note" id="pay-hint">Confira o valor efetivamente pago. Descontos sugeridos não são aplicados ao histórico automaticamente.</p><p class="form-note" style="margin-top:9px">Se você já importou esse pagamento pelo extrato, não crie outra saída. Acesse <strong>Importações → Conciliar boleto com saída bancária</strong>.</p>
               <div class="form-actions"><button type="button" class="btn" data-close-modal="pay">Cancelar</button><button id="save-payment" type="submit" class="btn btn-primary">Confirmar baixa</button></div><div id="pay-status" class="status" role="status"></div>
@@ -3778,24 +3778,49 @@ function updatePaymentOptions(){
  if(openInstallments.some(x=>x.id===selected))field.value=selected;
  refreshPaymentSuggestion();
 }
-let bankLookupVersion=0;
+let bankLookupVersion=0,paymentBankCandidates=[];
 function resetPaymentBank(){
- bankLookupVersion++;
- if($('pay-bank'))$('pay-bank').innerHTML='<option value="">Baixa manual (sem vínculo bancário)</option>';
+ bankLookupVersion++;paymentBankCandidates=[];
+ if($('pay-bank'))$('pay-bank').innerHTML='<option value="">Selecione uma saída existente ou deixe vazio para baixa manual</option>';
  if($('pay-bank-status'))$('pay-bank-status').textContent='Se já consta no banco, busque a saída pela data e valor.';
+}
+function paymentDateOffset(date,days){
+ const d=new Date(date+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+days);return d.toISOString().slice(0,10);
+}
+async function findPaymentBank(date,amount,nearby=true){
+ const query=()=>db.from('fin_movimentos').select('id,descricao,valor,origem,data_movimento').eq('estado','confirmado').eq('tipo','saida').in('origem',['fluxo_caixa_homologado','extrato_itau_homologado']).eq('valor',amount.toFixed(2));
+ let result=await query().eq('data_movimento',date).order('id').limit(100);
+ if(result.error)throw result.error;
+ if(result.data?.length||!nearby)return result.data||[];
+ result=await query().gte('data_movimento',paymentDateOffset(date,-7)).lte('data_movimento',paymentDateOffset(date,7)).order('data_movimento',{ascending:false}).limit(100);
+ if(result.error)throw result.error;return result.data||[];
 }
 async function searchPaymentBank(){
  const x=selectedPaymentParcel(),date=$('pay-date').value,amount=Number($('pay-amount').value);
- if(!x||!date||!Number.isFinite(amount)||amount<=0){msg('pay-bank-status','Informe parcela, data e valor pago.');return;}
+ if(!x||!date||!Number.isFinite(amount)||amount<=0||Math.abs(amount*100-Math.round(amount*100))>0.00001){msg('pay-bank-status','Informe parcela, data e valor pago.');return;}
  resetPaymentBank();const version=bankLookupVersion,btn=$('pay-bank-search');btn.disabled=true;
  try{
-  const {data,error}=await db.from('fin_movimentos').select('id,descricao,valor,origem').eq('estado','confirmado').eq('tipo','saida').in('origem',['fluxo_caixa_homologado','extrato_itau_homologado']).eq('data_movimento',date).eq('valor',amount).order('id').limit(100);
-  if(error)throw error;if(version!==bankLookupVersion)return;
-  $('pay-bank').innerHTML='<option value="">Baixa manual (sem vínculo bancário)</option>'+
-   (data||[]).map(m=>'<option value="'+safe(m.id)+'">'+safe(m.descricao)+' · '+fmt.format(Number(m.valor))+'</option>').join('');
-  msg('pay-bank-status',(data||[]).length?(data||[]).length+' saída(s) com mesma data e valor. Confira e selecione o pagamento correto; o servidor valida se está livre.':'Nenhuma saída homologada encontrada com essa data e valor.');
- }catch(e){msg('pay-bank-status','Busca indisponível: '+(e.message||e),true);}
+  const data=await findPaymentBank(date,amount);
+  if(version!==bankLookupVersion)return;
+  paymentBankCandidates=data;
+  $('pay-bank').innerHTML='<option value="">Selecione a saída correspondente</option>'+
+   data.map(m=>'<option value="'+safe(m.id)+'">'+safe(dateFmt(m.data_movimento))+' · '+safe(m.descricao)+' · '+fmt.format(Number(m.valor))+'</option>').join('');
+  const exact=data.some(m=>m.data_movimento===date);
+  msg('pay-bank-status',data.length?data.length+' saída(s) com o mesmo valor'+(exact?' na data informada.':' em até 7 dias antes ou depois da data informada.')+' Confira a descrição e selecione o pagamento correto; o servidor valida se está livre.':'Nenhuma saída homologada de '+fmt.format(amount)+' entre '+dateFmt(paymentDateOffset(date,-7))+' e '+dateFmt(paymentDateOffset(date,7))+'. Confira a data e o valor.');
+ }catch(e){if(version===bankLookupVersion)msg('pay-bank-status','Busca indisponível: '+(e.message||e),true);}
  finally{btn.disabled=false;}
+}
+function selectPaymentBank(){
+ const m=paymentBankCandidates.find(x=>x.id===$('pay-bank').value);if(!m)return;
+ $('pay-date').value=m.data_movimento;
+ msg('pay-bank-status','Saída selecionada: '+dateFmt(m.data_movimento)+' · '+fmt.format(Number(m.valor))+' · '+m.descricao+'. A baixa não criará outra saída.');
+}
+function openPaymentParcel(id){
+ const x=openInstallments.find(p=>p.id===id);
+ if(!x){window.frFinanceUI?.showToast('Parcela não encontrada. Atualize a carteira.',true);return;}
+ $('pay-installment').value=id;
+ $('pay-date').value=x.vencimento&&x.vencimento<=todayLocal()?x.vencimento:todayLocal();
+ refreshPaymentSuggestion();searchPaymentBank();
 }
 function refreshPaymentSuggestion(){
  resetPaymentBank();
@@ -3876,6 +3901,14 @@ async function savePayment(e){
   const form=$('pay-form');
   const ref=form.dataset.operacaoChave||(form.dataset.operacaoChave='site-financeiro-baixa-'+crypto.randomUUID());
   const bank=$('pay-bank').value;
+  if(bank){
+   const candidate=paymentBankCandidates.find(m=>m.id===bank);
+   if(!candidate||candidate.data_movimento!==$('pay-date').value||Math.round(Number(candidate.valor)*100)!==amount)throw Error('Confira novamente a saída bancária antes de confirmar.');
+  }else{
+   const existing=await findPaymentBank($('pay-date').value,amount/100,false);
+   if(existing.length){await searchPaymentBank();throw Error('Já existe saída homologada com esta data e valor. Selecione-a para evitar duplicação.');}
+   if(!confirm('Nenhuma saída homologada foi encontrada nesta data e valor. Confirma criar uma baixa manual? Confira também outros dias do extrato antes de continuar.'))return;
+  }
   const {data,error}=bank?await db.rpc('fin_cp_vincular_parcela_banco',{p_parcela:x.id,p_movimento:bank,p_desconto:discount/100,p_juros:fees/100}):await db.rpc('fin_site_baixar_boleto',{
    p_parcela_id:x.id,p_pago_em:$('pay-date').value,p_valor_pago:amount/100,
    p_desconto:discount/100,p_juros:fees/100,p_meio:$('pay-method').value,p_referencia_client:ref
@@ -4029,6 +4062,8 @@ async function init(){
   $('pay-amount').addEventListener('input',inferPaymentFees);
   $('pay-form').addEventListener('submit',savePayment);
   $('pay-bank-search').addEventListener('click',searchPaymentBank);
+  $('pay-bank').addEventListener('change',selectPaymentBank);
+  $('modal-pay').addEventListener('close',resetPaymentBank);
   $('installment-count').addEventListener('change',()=>{$('installments').innerHTML='';updateInstallments()});
   $('purchase-due').addEventListener('change',()=>{$('installments').innerHTML='';updateInstallments()});
   $('purchase-form').elements.valor_total.addEventListener('input',()=>{$('installments').innerHTML='';updateInstallments()});
@@ -4059,7 +4094,7 @@ async function init(){
 }
 init();
 </script>
-<script src="./financeiro-pro-ui.js?v=20261126pendencias1"></script>
+<script src="./financeiro-pro-ui.js?v=20261217buscaparcela1"></script>
 <script src="./financeiro-edit.js?v=20261113edit3"></script>
 <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" defer></script>
 <script src="./financeiro-nomes-cartoes.js?v=20261118activecards2" defer></script>
