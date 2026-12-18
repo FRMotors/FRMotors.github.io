@@ -424,7 +424,7 @@ async function saveManualEdit(e){
    window.frOperationalPayablesUI?.refresh?.()||Promise.resolve(),
    window.frOperationalUI?.refresh?.()||Promise.resolve(),
    window.frRealDashboard?.refresh?.()||Promise.resolve(),
-   window.frInvoicesAgendaUI?.refresh?.()||Promise.resolve(),
+   (window.frInvoicesAgendaUI?.refreshAfterEdit?.()||window.frInvoicesAgendaUI?.refresh?.())||Promise.resolve(),
    window.frDeadlinesUI?.refresh?.()||Promise.resolve()
   ]);
   const failed=results.some(x=>x.status==='rejected');
