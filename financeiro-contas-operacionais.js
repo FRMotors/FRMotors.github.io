@@ -302,9 +302,10 @@ async function saveEdit(event){
   });
   if(error)throw error;
   $('cp-edit-dialog')?.close?.();editing=null;
-  await Promise.allSettled([refresh(),window.frInvoicesAgendaUI?.refresh?.(),window.frDeadlinesUI?.refresh?.(),window.frBoletoUI?.refresh?.(),window.frForecastUI?.refresh?.()]);
-  set('cp-load-status','Alteração salva com auditoria, sem modificar a planilha original ou o caixa.');
-  window.frFinanceUI?.showToast?.('Boleto atualizado com auditoria, sem alterar o caixa.');
+  const results=await Promise.allSettled([refresh(),window.frInvoicesAgendaUI?.refreshAfterEdit?.()||window.frInvoicesAgendaUI?.refresh?.(),window.frDeadlinesUI?.refresh?.(),window.frBoletoUI?.refresh?.(),window.frForecastUI?.refresh?.()]);
+  const failed=results.some(x=>x.status==='rejected');
+  set('cp-load-status',failed?'Alteração salva. Atualize a agenda para conferir os dados.':'Alteração salva com auditoria, sem modificar a planilha original ou o caixa.');
+  window.frFinanceUI?.showToast?.(failed?'Boleto salvo. Atualize as listas para conferir a alteração.':'Boleto atualizado com auditoria, sem alterar o caixa.',failed);
  }catch(e){set('cp-edit-message','Não foi possível salvar: '+(e.message||e));}
  finally{busy=false;$('cp-save').disabled=false}
 }
