@@ -36,6 +36,15 @@
 .fin-cp-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;padding:3px 20px 18px}
 .fin-cp-grid .insight-card{min-width:0;padding:16px}
 .fin-cp-grid strong{font-size:22px;overflow-wrap:anywhere}
+.cp-list-switch{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:0 20px 16px;padding:5px;background:#eef2f3;border:1px solid #dce4e6;border-radius:12px}
+.cp-list-tab{display:flex;align-items:center;justify-content:center;gap:9px;padding:12px 9px;min-height:46px;border:1px solid transparent;border-radius:8px;background:transparent;color:#405465;cursor:pointer;font:inherit;font-size:13px;font-weight:700;text-align:center}
+.cp-list-tab[aria-pressed="true"]{background:#fff;border-color:#c5d9db;color:#087580;box-shadow:0 2px 5px #1420270b}
+.cp-list-tab:focus-visible{outline:2px solid #087580;outline-offset:2px}
+.cp-tab-count{padding:2px 7px;min-width:24px;border-radius:20px;background:#e1e8ea;color:#405465;font-size:11px;font-variant-numeric:tabular-nums}
+.cp-list-tab[aria-pressed="true"] .cp-tab-count{background:#dcefee;color:#087580}
+.cp-list-heading{padding:0 20px 12px}.cp-list-heading h3{font-size:16px;margin:0 0 4px;color:#142027}.cp-list-heading p{font-size:12px;color:var(--muted);margin:0;line-height:1.45}
+#cp-status-filter[hidden]{display:none!important}
+@media(max-width:760px){.cp-list-switch{margin:0 12px 12px}.cp-list-tab{font-size:12px;gap:5px;padding:10px 5px}.cp-list-heading{padding:0 12px 10px}}
 .fin-cp-toolbar{flex-wrap:wrap}
 .fin-cp-toolbar .search-box{min-width:min(100%,285px);flex:2 1 320px}
 .fin-cp-toolbar .filter-select{flex:1 1 170px}
@@ -1935,17 +1944,21 @@
             <article class="insight-card"><span>Boletos sem vencimento</span><strong id="cp-undated">—</strong><small>Pendentes, de todas as origens</small><button type="button" class="btn" id="cp-show-undated">Ver boletos</button></article>
             <article class="insight-card"><span>Contas pagas / conciliadas</span><strong id="cp-reconciled">—</strong><small>Consulte as baixas e seus vínculos</small><button type="button" class="btn" id="cp-show-paid">Ver pagamentos</button></article>
           </div>
+          <div class="cp-list-switch" role="group" aria-label="Visualização da carteira">
+            <button type="button" id="cp-tab-open" class="cp-list-tab" aria-pressed="true"><span>Em aberto</span><span id="cp-tab-open-count" class="cp-tab-count">—</span></button>
+            <button type="button" id="cp-tab-paid" class="cp-list-tab" aria-pressed="false"><span>Pagas / conciliadas</span><span id="cp-tab-paid-count" class="cp-tab-count">—</span></button>
+          </div>
+          <div class="cp-list-heading"><h3 id="cp-list-title">Contas em aberto</h3><p id="cp-list-description">Somente compromissos pendentes, organizados por vencimento.</p></div>
           <div class="data-toolbar fin-cp-toolbar">
             <label class="search-box"><span class="icon icon-sm" data-icon="search"></span>
               <input id="cp-search" type="search" placeholder="Fornecedor, categoria, data, código ou valor" aria-label="Buscar contas a pagar operacionais"></label>
             <select id="cp-status-filter" class="filter-select" aria-label="Filtrar situação da conta">
-              <option value="todos">Todas as contas</option>
-              <option value="aberto">Pendentes</option>
+              <option value="aberto" selected>Todas as pendentes</option>
               <option value="vencido">Vencidas</option>
               <option value="hoje">Vencem hoje</option>
               <option value="proximos7">Próximos 7 dias</option>
               <option value="sem_data">Sem vencimento</option>
-              <option value="conciliado">Pagos / conciliados</option>
+              <option value="conciliado" hidden>Pagos / conciliados</option>
             </select>
             <select id="cp-source-filter" class="filter-select" aria-label="Filtrar contas a pagar pela origem">
               <option value="todos">Todas as origens</option>
@@ -4113,7 +4126,7 @@ init();
 <script src="./financeiro-historico.js?v=20261126pendencias1" defer></script>
 <script src="./financeiro-itau-homologacao.js?v=20261126pendencias1" defer></script>
  <script src="./financeiro-contas-homologadas.js?v=20261116abertos2" defer></script>
-<script src="./financeiro-contas-operacionais.js?v=20261216edicaoboleto1" defer></script>
+<script src="./financeiro-contas-operacionais.js?v=20261218abaspagar1" defer></script>
 <script src="./financeiro-baixas-operacionais.js?v=20261216edicaoboleto1" defer></script>
 <script src="./financeiro-documentos-status-core.js?v=20261119supplier2" defer></script>
 <script src="./financeiro-documentos-finalidade-core.js?v=20261123finalidade1" defer></script>
