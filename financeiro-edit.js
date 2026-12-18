@@ -168,8 +168,9 @@ async function save(e){
     {p_id:id,p_acao:'editar',p_dados:payload});
   if(error)throw error;
   window.frFinanceUI?.closeModal('edit');
-  window.frFinanceUI?.showToast(kind==='movimento'?'Lançamento atualizado.':'Compra atualizada.');
-  await render();
+  const updates=await Promise.allSettled([render(),...(kind==='compra'?[window.frOperationalPayablesUI?.refresh?.(),window.frInvoicesAgendaUI?.refreshAfterEdit?.()||window.frInvoicesAgendaUI?.refresh?.(),window.frDeadlinesUI?.refresh?.(),window.frForecastUI?.refresh?.()]:[])]);
+  const failed=updates.some(x=>x.status==='rejected');
+  window.frFinanceUI?.showToast(failed?'Alteração salva. Atualize as listas para conferir.':kind==='movimento'?'Lançamento atualizado.':'Compra atualizada na carteira e na agenda.',failed);
  }catch(error){showError(error.message||'Não foi possível salvar alterações.')}
  finally{toggleBusy(false)}
 }
