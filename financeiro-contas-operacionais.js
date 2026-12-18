@@ -19,7 +19,7 @@ const plusDays=(ymd,amount)=>{
 };
 const set=(id,text)=>{const e=$(id);if(e)e.textContent=text;};
 const cents=x=>Math.round(Number(x)*100);
-let all=[],suppliers=new Map(),cashLinks=new Map(),manualLinks=new Map(),page=0,busy=false,loading=null,editing=null,reverseTarget=null,loaded=false,focusedId=null;
+let all=[],suppliers=new Map(),cashLinks=new Map(),manualLinks=new Map(),page=0,busy=false,loading=null,editing=null,reverseTarget=null,loaded=false,focusedId=null,accountView='open';
 const pageSize=25;
 function stateOf(r,now){
  if(r.registro_tipo==='parcela')
@@ -35,6 +35,27 @@ function stateOf(r,now){
  if(r.vencimento<now)return 'vencido';
  if(r.vencimento===now)return 'hoje';
  return 'a_vencer';
+}
+const isPaid=s=>s==='conciliado'||s==='conciliado_fluxo';
+function rowsForView(rows,view,now){return rows.filter(r=>view==='paid'?isPaid(stateOf(r,now)):!isPaid(stateOf(r,now)));}
+function syncAccountView(){
+ const paid=accountView==='paid';
+ for(const [id,selected] of [['cp-tab-open',!paid],['cp-tab-paid',paid]]){
+  const btn=$(id);if(btn)btn.setAttribute('aria-pressed',String(selected));
+ }
+ const control=$('cp-status-filter');
+ if(control){
+  control.hidden=paid;control.disabled=paid;
+  if(paid)control.value='conciliado';
+  else if(!control.value||control.value==='conciliado'||control.value==='todos')control.value='aberto';
+ }
+ set('cp-list-title',paid?'Histórico de pagamentos':'Contas em aberto');
+ set('cp-list-description',paid?'Boletos já pagos e conciliados, ordenados pelo pagamento mais recente.':'Somente compromissos pendentes, organizados por vencimento.');
+}
+function setAccountView(view){
+ accountView=view==='paid'?'paid':'open';
+ const control=$('cp-status-filter');if(control)control.value=accountView==='paid'?'conciliado':'aberto';
+ syncAccountView();
 }
 function estimatedDiscount(r,now){
  if(r.registro_tipo!=='planilha')return null;
@@ -57,7 +78,7 @@ function filterRows(){
  const source=$('cp-source-filter')?.value||'todos';
  const year=$('cp-year-filter')?.value||'todos';
  const now=today(),next7=plusDays(now,7);
- const matches=all.filter(r=>{
+ const matches=rowsForView(all,accountView,now).filter(r=>{
   if(focusedId&&r.id!==focusedId)return false;
   const s=stateOf(r,now);
   const accepted=filter==='todos'||(filter==='aberto'&&s!=='conciliado'&&s!=='conciliado_fluxo')||
@@ -71,7 +92,7 @@ function filterRows(){
    priceSearch(r.valor_referencia),priceSearch(link?.valor_pago??r.valor_pago),r.registro_tipo==='parcela'?'boleto compra parcelada':''].join(' '));
   return haystack.includes(q);
  });
- if(filter==='conciliado')matches.sort((a,b)=>paymentDate(b).localeCompare(paymentDate(a))||String(a.id).localeCompare(String(b.id)));
+ if(accountView==='paid')matches.sort((a,b)=>paymentDate(b).localeCompare(paymentDate(a))||String(a.id).localeCompare(String(b.id)));
  return matches;
 }
 function paymentDate(r){return String((r.registro_tipo==='avulso'?manualLinks.get(r.id)?.data_pagamento:r.registro_tipo==='planilha'?cashLinks.get(r.id)?.data_pagamento:null)||r.data_pagamento||'');}
@@ -119,8 +140,11 @@ function draw(){
  const now=today(),next7=plusDays(now,7);
  const year=$('cp-year-filter')?.value||'todos';
  const scoped=all.filter(r=>year==='todos'||r.vencimento?.slice(0,4)===year);
- const open=scoped.filter(r=>!['conciliado','conciliado_fluxo'].includes(stateOf(r,now)));
- const reconciled=scoped.filter(r=>['conciliado','conciliado_fluxo'].includes(stateOf(r,now)));
+ const open=rowsForView(scoped,'open',now);
+ const reconciled=rowsForView(scoped,'paid',now);
+ syncAccountView();
+ const totalOpen=rowsForView(all,'open',now).length,totalPaid=all.length-totalOpen;
+ set('cp-tab-open-count',String(totalOpen));set('cp-tab-paid-count',String(totalPaid));
  const overdue=open.filter(r=>r.vencimento&&r.vencimento<now);
  const next=open.filter(r=>r.vencimento&&r.vencimento>=now&&r.vencimento<=next7);
  const undated=all.filter(r=>stateOf(r,now)==='sem_data');
@@ -176,10 +200,10 @@ function draw(){
       (r.situacao==='aberto'&&!cashLink?'<button class="row-edit-button" type="button" data-cp-reconcile="'+esc(r.id)+'">Dar baixa</button>'+ '<button class="row-edit-button" type="button" data-cp-archive="'+esc(r.id)+'">Mover para lixeira</button>':''))+
     reversalAction(r)+'</div></td></tr>';
   }).join(''):
-   '<tr><td colspan="9" class="empty">Nenhum compromisso corresponde aos filtros.</td></tr>';
+   '<tr><td colspan="9" class="empty">'+(accountView==='paid'?'Nenhum pagamento corresponde aos filtros.':'Nenhuma conta pendente corresponde aos filtros.')+'</td></tr>';
  }
- set('cp-shown',rows.length+' de '+all.length+' compromisso(s) · página '+(page+1)+' de '+pageCount);
- set('cp-filter-feedback',focusedId?(rows.length?'Exibindo o compromisso selecionado na outra página.':'Compromisso selecionado não encontrado. Limpe os filtros ou atualize.'):$('cp-status-filter')?.value==='conciliado'?'Exibindo '+rows.length+' pagamento(s) / conciliação(ões), mais recentes primeiro.':'');
+ set('cp-shown',rows.length+' de '+(accountView==='paid'?totalPaid:totalOpen)+(accountView==='paid'?' pagamento(s)':' conta(s) em aberto')+' · página '+(page+1)+' de '+pageCount);
+ set('cp-filter-feedback',focusedId?(rows.length?'Exibindo o compromisso selecionado na outra página.':'Compromisso selecionado não encontrado. Limpe os filtros ou atualize.'):accountView==='paid'?'Exibindo '+rows.length+' pagamento(s) / conciliação(ões), mais recentes primeiro.':'');
  if($('cp-prev'))$('cp-prev').disabled=page===0;
  if($('cp-next'))$('cp-next').disabled=page>=pageCount-1;
 }
@@ -337,8 +361,8 @@ async function reversePayment(ev){
   if(error)throw error;
   if(data?.resultado!=='estornado'||!data.evento_id)throw Error('Servidor não confirmou a operação.');
   reverseTarget=null;$('cp-reverse-dialog')?.close?.();
-  if($('cp-status-filter'))$('cp-status-filter').value='aberto';
-  page=0;
+  setAccountView('open');
+  focusedId=null;page=0;
   await Promise.allSettled([refresh(),refreshReversals(),window.frRealDashboard?.refresh?.(),window.frForecastUI?.refresh?.(),window.frInvoicesAgendaUI?.refresh?.(),window.frDeadlinesUI?.refresh?.(),window.frBoletoUI?.refresh?.(),typeof render==='function'?render():Promise.resolve()]);
   set('cp-load-status',data.modo==='cancelamento_manual'?'Baixa estornada. Boleto reaberto e saída manual cancelada.':'Vínculo desfeito. Boleto reaberto e saída bancária preservada.');
   window.frFinanceUI?.showToast?.('Estorno registrado com auditoria.');
@@ -357,34 +381,38 @@ async function refreshReversals(){
   set('cp-reverse-history-status',(data||[]).length+' registro(s) mais recentes, até 100.');
  }catch(e){body.innerHTML='<tr><td colspan="6" class="empty">Não foi possível consultar o histórico.</td></tr>';set('cp-reverse-history-status',e.message||String(e));}
 }
-function showUndated(){
- focusedId=null;
- for(const id of ['cp-source-filter','cp-year-filter'])if($(id))$(id).value='todos';
- updateMonths();
- if($('cp-month-filter'))$('cp-month-filter').value='todos';
- if($('cp-search'))$('cp-search').value='';
- if($('cp-status-filter'))$('cp-status-filter').value='sem_data';
- page=0;draw();
- $('cp-status-filter')?.scrollIntoView?.({behavior:'smooth',block:'center'});
-}
-async function showSelection(status='todos',recordId=null){
- focusedId=recordId;
+function resetFilters(){
  for(const id of ['cp-source-filter','cp-year-filter'])if($(id))$(id).value='todos';
  updateMonths();if($('cp-month-filter'))$('cp-month-filter').value='todos';
  if($('cp-search'))$('cp-search').value='';
- if($('cp-status-filter'))$('cp-status-filter').value=status;
- page=0;
+}
+function showUndated(){return showSelection('sem_data');}
+async function showSelection(status='aberto',recordId=null){
+ focusedId=recordId;
+ resetFilters();page=0;
  if(loading||!loaded)await refresh();
+ if(recordId){
+  const record=all.find(r=>r.id===recordId);
+  setAccountView(record&&isPaid(stateOf(record,today()))?'paid':'open');
+ }else setAccountView(status==='conciliado'?'paid':'open');
+ if(accountView==='open'&&status==='sem_data'&&$('cp-status-filter'))$('cp-status-filter').value='sem_data';
  if(loaded)draw();else set('cp-filter-feedback','Não foi possível carregar os compromissos. Use Atualizar.');
- $('cp-status-filter')?.scrollIntoView?.({behavior:'smooth',block:'center'});
- $('cp-status-filter')?.focus?.({preventScroll:true});
+ const target=$(accountView==='paid'?'cp-tab-paid':'cp-tab-open');
+ target?.scrollIntoView?.({behavior:'smooth',block:'nearest'});
+ target?.focus?.({preventScroll:true});
+}
+function switchAccountView(view){
+ focusedId=null;page=0;setAccountView(view);draw();
 }
 function init(){
  if(!$('cp-rows'))return;
  const app=$('app'),editDialog=$('cp-edit-dialog');if(app&&editDialog&&editDialog.parentElement!==app)app.appendChild(editDialog);
  $('cp-show-undated')?.addEventListener('click',showUndated);
  $('cp-show-paid')?.addEventListener('click',()=>showSelection('conciliado'));
- $('cp-clear-filters')?.addEventListener('click',()=>showSelection());
+ $('cp-tab-open')?.addEventListener('click',()=>switchAccountView('open'));
+ $('cp-tab-paid')?.addEventListener('click',()=>switchAccountView('paid'));
+ $('cp-clear-filters')?.addEventListener('click',()=>{focusedId=null;page=0;resetFilters();setAccountView(accountView);draw()});
+ syncAccountView();
  $('cp-search')?.addEventListener('input',()=>{focusedId=null;page=0;draw()});
  $('cp-source-filter')?.addEventListener('change',()=>{focusedId=null;page=0;draw()});
  $('cp-status-filter')?.addEventListener('change',()=>{focusedId=null;page=0;if($('cp-status-filter').value==='sem_data'){$('cp-year-filter').value='todos';updateMonths();$('cp-month-filter').value='todos';}draw()});
@@ -419,6 +447,6 @@ function init(){
  $('cp-edit-dialog')?.addEventListener('cancel',e=>{if(busy)e.preventDefault()});
  $('cp-edit-dialog')?.addEventListener('close',()=>{if(!busy)editing=null;});
 }
-window.frOperationalPayablesUI={refresh,sync,focusRecord:id=>showSelection('todos',id),openEdit:async id=>{if(busy)return;await refresh();const r=all.find(x=>x.id===id&&x.registro_tipo==='planilha');if(!loaded||!r)throw Error('Boleto não encontrado na carteira ativa.');if(r.situacao!=='aberto'||cashLinks.has(id))throw Error('Boleto já baixado. Atualize a agenda.');openEdit(id);}};
+window.frOperationalPayablesUI={refresh,sync,focusRecord:id=>showSelection('aberto',id),openEdit:async id=>{if(busy)return;await refresh();const r=all.find(x=>x.id===id&&x.registro_tipo==='planilha');if(!loaded||!r)throw Error('Boleto não encontrado na carteira ativa.');if(r.situacao!=='aberto'||cashLinks.has(id))throw Error('Boleto já baixado. Atualize a agenda.');openEdit(id);}};
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
 })();
