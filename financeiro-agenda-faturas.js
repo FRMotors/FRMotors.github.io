@@ -59,8 +59,9 @@ function allAgendaItems(){
  const paidStates=new Set(['conciliado_extrato','conciliado_fluxo','pago','quitado','liquidado']);
  const openAccounts=bills.filter(x=>!linkedCp.has(x.id)&&!paidStates.has(String(x.situacao||'').toLowerCase()))
  .map(x=>{
-  const amount=cents(x.valor_referencia);
-  return {...x,kind:'boleto',origin:'conta',agendaId:'conta:'+x.id,
+  const reference=cents(x.valor_referencia),confirmed=x.valor_cheio_informado==null?null:cents(x.valor_cheio_informado);
+  const amount=Number.isSafeInteger(confirmed)&&confirmed>0?confirmed:reference;
+  return {...x,kind:'boleto',origin:'conta',agendaId:'conta:'+x.id,referenceAmount:reference,confirmedAmount:confirmed,
    title:x.fornecedor_nome,details:x.descricao,source:'Planilha de contas',
    total:amount,paid:0,rest:amount};
  });
@@ -162,7 +163,7 @@ function render(){
    '<td><strong>'+esc(f.title)+'</strong>'+badge+
     (details&&details!==f.title?'<small>'+esc(details)+'</small>':'')+'</td>'+
    '<td>'+esc(card?cmpMonth(f.mes_fatura):f.source)+'</td>'+
-   '<td class="money">'+brl(f.total/100)+'</td>'+
+   '<td class="money">'+brl(f.total/100)+(f.origin==='conta'&&f.confirmedAmount>0&&f.confirmedAmount!==f.referenceAmount?'<small>Valor cheio informado · referência original '+brl(f.referenceAmount/100)+'</small>':'')+'</td>'+
    '<td class="money">'+(card||receiving?brl(f.paid/100):'—')+'</td>'+
    '<td class="money"><strong>'+brl(f.rest/100)+'</strong></td>'+
    '<td><strong>'+esc(f.vencimento?date(f.vencimento):'Sem data')+'</strong>'+
@@ -328,7 +329,7 @@ async function refresh(){
     queryAll(()=>db.from('fin_faturas_agenda')
      .select('fatura_id,vencimento,observacoes').order('registrado_em',{ascending:false})),
     queryAll(()=>db.from('fin_contas_pagar')
-     .select('id,fornecedor_nome,descricao,categoria,vencimento,valor_referencia,observacoes,situacao').is('arquivado_em',null)
+     .select('id,fornecedor_nome,descricao,categoria,vencimento,valor_referencia,valor_cheio_informado,observacoes,situacao').is('arquivado_em',null)
      .order('vencimento',{ascending:true,nullsFirst:false})),
     queryAll(()=>db.from('fin_boletos_avulsos')
      .select('id,fornecedor_nome,descricao,categoria,vencimento,valor_referencia,observacoes')
@@ -361,15 +362,24 @@ async function refresh(){
    out('ag-status',billCount+' boleto(s), incluindo '+purchaseCount+' parcela(s) de compras e '+
     manualCount+' boleto(s) unitário(s) cadastrado(s), '+cardCount+' fatura(s) e '+receiveCount+
     ' conta(s) a receber pendentes no calendário. '+declarations.length+
-    ' faturas quitadas por confirmação histórica. Nenhuma nova saída de caixa.');
+    ' faturas quitadas por confirmação histórica. Boletos com valor cheio informado usam esse valor na agenda. Nenhuma nova saída de caixa.');
+   return true;
   }catch(e){
    agendaReady=false;renderMonthlyExpenses([]);
    window.frPendingUI?.publish('agenda',null);
    out('ag-status','Erro ao consultar agenda: '+(e.message||e));
    if($('ag-rows'))$('ag-rows').innerHTML='<tr><td colspan="8" class="empty">Não foi possível carregar a agenda.</td></tr>';
+   return false;
   }
  })();
- try{await loading}finally{loading=null}
+ try{return await loading}finally{loading=null}
+}
+// Uma edição confirmada precisa de consulta iniciada depois da gravação.
+async function refreshAfterEdit(){
+ if(loading)await loading;
+ const ok=await refresh();
+ if(!ok)throw Error('Não foi possível atualizar a Agenda Financeira.');
+ return true;
 }
 async function focusPending(kind,status){
  selectedDay=null;page=0;filter=status;typeFilter=kind;
@@ -479,6 +489,6 @@ function init(){
  $('ag-refresh')?.addEventListener('click',()=>refresh().catch(()=>{}));
  if(!document.querySelector('[data-view-panel="agenda"]')?.hidden)refresh().catch(()=>{});
 }
-window.frInvoicesAgendaUI={refresh};
+window.frInvoicesAgendaUI={refresh,refreshAfterEdit};
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
 })();
