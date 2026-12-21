@@ -89,7 +89,7 @@ function filterRows(){
     (month!=='todos'&&r.vencimento?.slice(0,7)!==month))return false;
   const link=r.registro_tipo==='avulso'?manualLinks.get(r.id):r.registro_tipo==='planilha'?cashLinks.get(r.id):null;
   const haystack=normalizeSearch([r.fornecedor_nome,r.descricao,r.categoria,r.vencimento,dateBR(r.vencimento),r.linha_original,r.codigo_origem,r.observacoes,r.numero,r.registro_tipo,
-   priceSearch(r.valor_referencia),priceSearch(link?.valor_pago??r.valor_pago),r.registro_tipo==='parcela'?'boleto compra parcelada':''].join(' '));
+   priceSearch(r.valor_referencia),priceSearch(r.valor_cheio_informado),priceSearch(link?.valor_pago??r.valor_pago),r.registro_tipo==='parcela'?'boleto compra parcelada':''].join(' '));
   return haystack.includes(q);
  });
  if(accountView==='paid')matches.sort((a,b)=>paymentDate(b).localeCompare(paymentDate(a))||String(a.id).localeCompare(String(b.id)));
