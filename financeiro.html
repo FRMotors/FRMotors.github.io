@@ -2114,7 +2114,7 @@
                   <button type="button" class="btn fin-op-delete-button" id="op-pay-delete" hidden disabled>Excluir boleto selecionado</button>
                   <span class="fin-op-delete-note" id="op-pay-delete-note"></span>
                 </div>
-                <p id="op-pay-list-status" class="info-note" style="grid-column:1/-1" role="status">Carregando boletos pendentes...</p>
+                <div style="grid-column:1/-1;display:flex;align-items:center;gap:8px;flex-wrap:wrap"><p id="op-pay-list-status" class="info-note" style="margin:0;flex:1 1 200px" role="status">Carregando boletos pendentes...</p><button type="button" class="btn" id="op-pay-retry">Recarregar lista</button></div>
                 <label style="grid-column:1/-1">Saída já confirmada no Fluxo de Caixa ou extrato importado
                   <select id="op-pay-movement" required><option value="">Selecione um boleto primeiro</option></select>
                 </label>
@@ -4127,7 +4127,7 @@ init();
 <script src="./financeiro-itau-homologacao.js?v=20261126pendencias1" defer></script>
  <script src="./financeiro-contas-homologadas.js?v=20261116abertos2" defer></script>
 <script src="./financeiro-contas-operacionais.js?v=20261218agendaedicao1" defer></script>
-<script src="./financeiro-baixas-operacionais.js?v=20261218agendaedicao1" defer></script>
+<script src="./financeiro-baixas-operacionais.js?v=20261221selecao2" defer></script>
 <script src="./financeiro-documentos-status-core.js?v=20261119supplier2" defer></script>
 <script src="./financeiro-documentos-finalidade-core.js?v=20261123finalidade1" defer></script>
 <script src="./financeiro-documentos.js?v=20261123finalidade2" defer></script>
