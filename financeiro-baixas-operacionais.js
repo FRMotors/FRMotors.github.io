@@ -229,6 +229,8 @@ function updateManualList(){
 }
 async function load(){
  if(loading)return loading;
+ const requestVersion=payVersion, currentDialog=()=>requestVersion===payVersion&&!!$('op-pay-dialog')?.open;
+ if(currentDialog()){payReady=false;payDocsReady=false;$('op-pay-select').disabled=true;$('op-pay-movement').disabled=true;$('op-pay-ack').checked=false;updateBank();}
  loading=(async()=>{
   if(typeof db==='undefined'||!db)throw Error('Conexão financeira indisponível.');
   const {data:allowed,error:accessError}=await db.rpc('fluxo_caixa_autorizado');
@@ -242,8 +244,8 @@ async function load(){
     .order('criado_em',{ascending:false})).catch(e=>{throw Error('fin_baixas_extrato_avulsos: '+(e.message||e));})
   ]);
   accounts=cp;avulsos=extra;links=linked;importedLinks=paidImported;
-  payDocsReady=true;
-  updateManualList();populatePayOptions();
+  updateManualList();
+  if(currentDialog()||!$('op-pay-dialog')?.open){payDocsReady=true;populatePayOptions();}
   const [bank,used,vendors,testBank,usedTestParcels,usedTestExcel,usedTestCards,paidParts,paidExact,autoRefs,pixRefs,homologations,correspondences,importLines,reviews,receipts]=await Promise.all([
    allRows(()=>db.from('fin_movimentos').select('id,descricao,valor,data_movimento,meio_pagamento,estado,origem')
     .eq('tipo','saida').eq('estado','confirmado').in('origem',['fluxo_caixa_homologado','extrato_itau_homologado'])
@@ -286,10 +288,11 @@ async function load(){
      ...paidExact.map(x=>x.movimento_extrato_id),...reviews.map(x=>x.movimento_extrato_id)]).filter(Boolean));
   for(const mirror of mirrors)if(testUsed.has(mirror.test))otherUsed.add(mirror.official);
   suppliers=new Map(vendors.map(x=>[x.id,x]));
-  populatePayOptions();
+  if(currentDialog()){payReady=true;$('op-pay-movement').disabled=busy;}
+  if(currentDialog()||!$('op-pay-dialog')?.open)populatePayOptions();
  })();
  try{await loading}catch(e){
-  if($('op-pay-dialog')?.open){payReady=false;$('op-pay-movement').disabled=true;$('op-pay-ack').checked=false;write('op-pay-error','Não foi possível consultar todos os dados: '+(e.message||e)+'. Use Recarregar lista.');updateBank();}
+  if(currentDialog()){payReady=false;$('op-pay-movement').disabled=true;$('op-pay-ack').checked=false;write('op-pay-error','Não foi possível consultar todos os dados: '+(e.message||e)+'. Use Recarregar lista.');updateBank();}
   throw e;
  }finally{loading=null}
 }
@@ -338,6 +341,7 @@ async function openPay(preselect){
   // Não reutiliza uma consulta anterior à abertura; a lista é reconstruída com dados atuais.
   if(loading)await loading.catch(()=>{});
   if(version!==payVersion||!$('op-pay-dialog').open)return;
+  write('op-pay-error','');
   await load();
   if(version!==payVersion||!$('op-pay-dialog').open)return;
   payReady=true;
