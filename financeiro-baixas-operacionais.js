@@ -40,7 +40,7 @@ function collectOpen(){
  accounts.forEach(x=>{
   if(x.situacao!=='aberto'||linked.cp.has(x.id))return;
   list.push({tipo:'homologado',id:x.id,fornecedor:x.fornecedor_nome,descricao:x.descricao,
-   valor:Number(x.valor_referencia),vencimento:x.vencimento,origem:'Planilha homologada',
+   valor:Number(x.valor_referencia),valorConfirmado:x.valor_cheio_informado==null?null:Number(x.valor_cheio_informado),vencimento:x.vencimento,origem:'Planilha homologada',
    fornecedor_id:x.fornecedor_id,linha_origem_id:x.linha_origem_id});
  });
  avulsos.forEach(x=>{
@@ -52,8 +52,15 @@ function collectOpen(){
  return list.sort((a,b)=>String(a.vencimento||'9999-99-99').localeCompare(String(b.vencimento||'9999-99-99'))||
   a.fornecedor.localeCompare(b.fornecedor,'pt-BR'));
 }
+function effectiveValue(x){return x?.tipo==='homologado'&&Number.isFinite(x.valorConfirmado)&&x.valorConfirmado>0?x.valorConfirmado:x?.valor;}
+function knownAdjustment(x){return x?.tipo==='homologado'?cents(effectiveValue(x))-cents(x.valor):0;}
+function resetAdjustment(doc){
+ const adjustment=doc?knownAdjustment(doc):0;
+ $('op-pay-adjust').value=(adjustment/100).toFixed(2);
+ $('op-pay-reason').value=adjustment?'Valor cheio informado no cadastro do boleto: '+brl(effectiveValue(doc))+'. Referência original preservada: '+brl(doc.valor)+'.':'';
+}
 function optLabel(x){
- return brl(x.valor)+' · '+x.fornecedor+' · '+dateBR(x.vencimento)+' · '+x.origem;
+ return brl(effectiveValue(x))+' · '+x.fornecedor+' · '+dateBR(x.vencimento)+' · '+x.origem+(knownAdjustment(x)?' · original '+brl(x.valor):'');
 }
 function chosen(){
  const selected=$('op-pay-select')?.value||'';
@@ -69,7 +76,7 @@ function supplierDiscount(doc,bank){
  if(!source||!source.desconto_ate_vencimento)return null;
  const pct=Number(source.desconto_atual_pct);
  if(!Number.isFinite(pct)||pct<=0||pct>=100)return null;
- const value=cents(doc.valor);
+ const value=cents(effectiveValue(doc));
  const diff=Math.round(value*pct/100);
  return value-diff===cents(bank.valor)?{pct,amount:diff}:null;
 }
@@ -95,7 +102,7 @@ function availableBank(doc){
   return corpus.includes(search);
  }).sort((a,b)=>{
   const score=x=>{
-   const exact=cents(x.valor)===cents(doc.valor);
+   const exact=cents(x.valor)===cents(effectiveValue(doc));
    const hint=supplierDiscount(doc,x);
    const name=String(doc.fornecedor||'').trim().toLocaleUpperCase('pt-BR');
    const same=String(x.descricao||'').trim().toLocaleUpperCase('pt-BR')===name;
@@ -132,12 +139,12 @@ function updateBank({preserve=false}={}){
  if(doc&&$('op-pay-dialog')?.open&&!payReady)write('op-pay-movement-count','Aguardando a consulta segura das saídas. Se houver falha, use Recarregar lista.');
  write('op-pay-base',doc?brl(doc.valor):'—');
  write('op-pay-base-label',doc?.tipo==='avulso'?'Valor de referência do boleto':'Valor original da planilha');
- write('op-pay-source',doc?doc.origem+' · '+doc.fornecedor+' · vencimento '+dateBR(doc.vencimento):'Selecione um compromisso.');
+ write('op-pay-source',doc?doc.origem+' · '+doc.fornecedor+' · vencimento '+dateBR(doc.vencimento)+(knownAdjustment(doc)?' · Valor corrigido: '+brl(effectiveValue(doc)):''):'Selecione um compromisso.');
  if($('op-pay-adjust-wrap'))$('op-pay-adjust-wrap').hidden=doc?.tipo!=='homologado';
  if($('op-pay-reason-wrap'))$('op-pay-reason-wrap').hidden=!doc;
  if(!preserve){
   $('op-pay-discount').value='0.00';$('op-pay-fees').value='0.00';
-  $('op-pay-adjust').value='0.00';$('op-pay-reason').value='';
+  resetAdjustment(doc);
   const bank=candidates.find(x=>x.id===$('op-pay-movement').value);
   if(bank){
    const guess=supplierDiscount(doc,bank);
@@ -149,7 +156,7 @@ function updateBank({preserve=false}={}){
 function movementChanged(){
  const doc=chosen(),bank=movements.find(x=>x.id===$('op-pay-movement').value);
  $('op-pay-discount').value='0.00';$('op-pay-fees').value='0.00';
- $('op-pay-adjust').value='0.00';$('op-pay-reason').value='';
+ resetAdjustment(doc);
  if(bank){
   const rule=supplierDiscount(doc,bank);
   if(rule)$('op-pay-discount').value=(rule.amount/100).toFixed(2);
@@ -236,7 +243,7 @@ async function load(){
   const {data:allowed,error:accessError}=await db.rpc('fluxo_caixa_autorizado');
   if(accessError||allowed!==true)throw Error('Acesso financeiro não autorizado.');
   const [cp,extra,linked,paidImported]=await Promise.all([
-   allRows(()=>db.from('fin_contas_pagar').select('id,fornecedor_nome,fornecedor_id,descricao,valor_referencia,vencimento,situacao,linha_origem_id').is('arquivado_em',null).order('vencimento',{ascending:true})).catch(e=>{throw Error('fin_contas_pagar: '+(e.message||e));}),
+   allRows(()=>db.from('fin_contas_pagar').select('id,fornecedor_nome,fornecedor_id,descricao,valor_referencia,valor_cheio_informado,vencimento,situacao,linha_origem_id').is('arquivado_em',null).order('vencimento',{ascending:true})).catch(e=>{throw Error('fin_contas_pagar: '+(e.message||e));}),
    allRows(()=>db.from('fin_boletos_avulsos').select('id,fornecedor_nome,descricao,categoria,vencimento,valor_referencia,observacoes,criado_em').is('excluido_em',null).order('criado_em',{ascending:false})).catch(e=>{throw Error('fin_boletos_avulsos: '+(e.message||e));}),
    allRows(()=>db.from('fin_baixas_operacionais').select('conta_pagar_id,boleto_avulso_id,movimento_id,valor_pago,data_pagamento,desconto,juros').order('criado_em',{ascending:false})).catch(e=>{throw Error('fin_baixas_operacionais: '+(e.message||e));}),
    allRows(()=>db.from('fin_baixas_extrato_avulsos')
@@ -346,7 +353,7 @@ async function openPay(preselect){
   if(version!==payVersion||!$('op-pay-dialog').open)return;
   payReady=true;
   const doc=chosen();
-  write('op-pay-target-note',doc?'Selecionado: '+doc.fornecedor+' · vencimento '+dateBR(doc.vencimento)+' · '+brl(doc.valor)+'. Você pode escolher outro boleto.':'Selecione o boleto desejado.');
+  write('op-pay-target-note',doc?'Selecionado: '+doc.fornecedor+' · vencimento '+dateBR(doc.vencimento)+' · '+brl(effectiveValue(doc))+'. Você pode escolher outro boleto.':'Selecione o boleto desejado.');
  }catch(e){if(version===payVersion){payReady=false;write('op-pay-error','Falha na consulta: '+(e.message||e)+'. Use Recarregar lista para tentar novamente.');}}
  finally{if(version===payVersion&&$('op-pay-dialog').open){payOpening=false;list.disabled=!payDocsReady;$('op-pay-movement').disabled=!payReady;updateBank();}}
 }
@@ -509,7 +516,7 @@ async function confirmPay(e){
  const reason=String($('op-pay-reason').value||'').trim();
  if(!doc||!payment||discount===null||fees===null||adjust===null)return;
  if(payTarget&&doc.tipo+':'+doc.id!==payTarget){write('op-pay-error','O boleto não corresponde ao selecionado na carteira.');return;}
- if(!window.confirm('Confirmar baixa de '+doc.fornecedor+' · vencimento '+dateBR(doc.vencimento)+' · valor original '+brl(doc.valor)+'? Pagamento de '+brl(payment.valor)+' em '+dateBR(payment.data_movimento)+'.'))return;
+ if(!window.confirm('Confirmar baixa de '+doc.fornecedor+' · vencimento '+dateBR(doc.vencimento)+' · valor do boleto '+brl(effectiveValue(doc))+(knownAdjustment(doc)?' (original '+brl(doc.valor)+')':'')+'? Pagamento de '+brl(payment.valor)+' em '+dateBR(payment.data_movimento)+'.'))return;
  busy=true;$('op-pay-confirm').disabled=true;
  try{
   const response=await db.rpc('fin_baixa_operacional_vincular_v2',{
@@ -560,7 +567,7 @@ function init(){
   const selected=$('op-pay-select').value;
   payTarget=byId.has(selected)?selected:null;
   const doc=chosen();
-  write('op-pay-target-note',doc?'Selecionado: '+doc.fornecedor+' · vencimento '+dateBR(doc.vencimento)+' · '+brl(doc.valor):'Selecione o boleto desejado.');
+  write('op-pay-target-note',doc?'Selecionado: '+doc.fornecedor+' · vencimento '+dateBR(doc.vencimento)+' · '+brl(effectiveValue(doc)):'Selecione o boleto desejado.');
   if(payReady)write('op-pay-error','');
   $('op-pay-ack').checked=false;$('op-pay-search').value='';if($('op-pay-date-filter'))$('op-pay-date-filter').value='';updateBank()
  });
